@@ -70,7 +70,7 @@ services:
     restart: unless-stopped
 
   jaeger:
-    image: jaegertracing/jaeger:2.11.0
+    image: jaegertracing/jaeger:2.20.0
     container_name: expense-tracker-prod-jaeger
     user: '0'
     command:

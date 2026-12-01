@@ -8,7 +8,7 @@
 
 services:
   jaeger:
-    image: ${JAEGER_IMAGE:-jaegertracing/jaeger:2.11.0}
+    image: ${JAEGER_IMAGE:-jaegertracing/jaeger:2.20.0}
     container_name: expense-tracker-jaeger
     ports:
       - '127.0.0.1:16686:16686' # Jaeger UI
