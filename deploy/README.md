@@ -5,8 +5,7 @@ The app and its PostgreSQL database run on this laptop in Docker, behind the exi
 | What | Where |
 | --- | --- |
 | Site | https://expense-tracker.hardikja.in → tunnel → `127.0.0.1:3010` |
-| Usage dashboard (Grafana, user `admin`) | http://127.0.0.1:3030 |
-| Traces (Jaeger, kept 14 days) | http://127.0.0.1:16687 |
+| Dashboards, logs and traces (the host's Perses) | https://grafana.hardikja.in → `127.0.0.1:3030` |
 | Database | container `expense-tracker-db`, data in `~/.local/share/expense-tracker/postgres` |
 | Deploy checkout | `~/deploy/expense-tracker` |
 | Secrets and state | `~/.config/expense-tracker` |
@@ -17,7 +16,7 @@ The database has no published port. It sits on an internal Docker network that o
 docker exec -it expense-tracker-db psql -U expense -d expense_tracker
 ```
 
-Metrics are kept for 400 days and logs for 90 days. Grafana's password is in `~/.config/expense-tracker/grafana-password`.
+Monitoring is not part of this stack. The laptop runs one observability stack for everything on it (`~/code/hostobs`: VictoriaMetrics, VictoriaLogs, VictoriaTraces and Perses). It collects the containers' logs and resource use from Docker, and the app sends its traces there over OTLP. In `prod.env`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://172.17.0.1:4318` is the host's OTLP relay on the `docker0` address, which containers on any bridge network can reach.
 
 ## Deploys
 
@@ -67,4 +66,4 @@ sudo systemctl enable --now expense-tracker-deploy.timer
 sudo systemctl enable --now expense-tracker-standby.timer
 ```
 
-`prod.env`, `grafana-password` and `postgres-password` must exist first.
+`prod.env` and `postgres-password` must exist first.

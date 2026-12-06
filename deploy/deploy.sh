@@ -99,9 +99,6 @@ deploy() {
   fi
 
   compose up -d --remove-orphans
-  if [ -n "$previous_sha" ] && ! git -C "$REPO_DIR" diff --quiet "$previous_sha" "$sha" -- deploy; then
-    compose up -d --force-recreate alloy jaeger prometheus loki grafana
-  fi
   echo "$sha" >"$ET_CONFIG_DIR/deployed-sha"
   rm -f "$FAILED_FILE"
   prune_images

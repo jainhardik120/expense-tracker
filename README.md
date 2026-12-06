@@ -280,20 +280,13 @@ The database works without network access once images are downloaded; features
 that call external services, including email, GitHub sign-in, AI, and market
 data, still require connectivity.
 
-For local SQL tracing, start this repository's Jaeger service:
-
-```bash
-docker compose --env-file .env.observability.local -f docker-compose.observability.yml up -d
-```
-
-The ignored `.env.observability.local` selects the already downloaded Jaeger
-image. Without that file, omit `--env-file` to use the default Jaeger 2 image.
-`web/.env.local` exports traces to `http://127.0.0.1:4318` using
-`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, and
-`OTEL_TRACES_SAMPLER=always_on`. Open <http://localhost:16686>, select service
-`expense-tracker`, and expand `drizzle.select` spans to inspect SQL and timings.
-The app sends traces directly to Jaeger; an additional collector is unnecessary
-for this setup. Traces are held in memory and disappear when Jaeger restarts.
+For local SQL tracing, `web/.env.local` exports traces to `http://127.0.0.1:4318`
+using `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
+and `OTEL_TRACES_SAMPLER=always_on`. On the development laptop that address is
+the host observability stack's OTLP relay, which stores the spans in
+VictoriaTraces next to production's. Any OTLP/HTTP receiver on that port works,
+for example a Jaeger container (`jaegertracing/jaeger:2.20.0`, UI on port 16686).
+Expand `drizzle.select` spans to inspect SQL and timings.
 
 Build and run with Docker:
 
