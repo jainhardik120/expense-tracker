@@ -6,7 +6,9 @@ import {
   getEstimatedPayDate,
   getSalaryLineTotals,
   hasMaterialSalaryNetMismatch,
+  matchRefundsToVests,
   reconcileSalaryTdsForecast,
+  stackIncomeTax,
 } from './salary';
 
 test('a revision with no components schedules no pay, so gaps between jobs stay empty', () => {
@@ -98,6 +100,7 @@ test('calculates net, deductions, and taxable salary independently', () => {
     net: 88_000,
     taxableIncome: 98_000,
     tds: 10_000,
+    taxRefund: 0,
   });
 });
 
@@ -167,6 +170,7 @@ test('represents a downward TDS reconciliation as a reduced deduction', () => {
     taxableIncome: 145_833,
     net: 126_616.54,
     tds: 10_266.46,
+    taxRefund: 0,
   });
 });
 
@@ -210,4 +214,38 @@ test('calculates outside income as incremental tax above salary tax', () => {
   expect(salaryTax.totalTax).toBeCloseTo(267_980.5, 2);
   expect(totalTax.totalTax).toBeCloseTo(267_983.13, 2);
   expect(Number((totalTax.totalTax - salaryTax.totalTax).toFixed(2))).toBeCloseTo(2.63, 2);
+});
+
+test('stacks income so each part is taxed on top of the ones before it', () => {
+  const layers = stackIncomeTax([
+    { key: 'salary', amount: 1_864_614.54 },
+    { key: 'bonus', amount: 325_000 },
+    { key: 'performance', amount: 98_000 },
+    { key: 'rsu', amount: 676_446.55 },
+  ]);
+  expect(layers.map((layer) => layer.tax)).toStrictEqual([
+    164_239.82, 73_559.96, 25_480, 201_307.28,
+  ]);
+  expect(layers.at(0)?.to).toBeCloseTo(1_789_614.54, 2);
+  expect(layers.at(-1)).toMatchObject({ from: 2_212_614.54, to: 2_889_061.09 });
+});
+
+test('a tax refund in a payslip belongs to the latest vest before it', () => {
+  const vests = [
+    { id: 'november', vestDate: new Date('2026-11-10') },
+    { id: 'february', vestDate: new Date('2027-02-10') },
+  ];
+  const { byVest, unmatched } = matchRefundsToVests(
+    [
+      { paymentDate: new Date('2026-10-24'), amount: 10 },
+      { paymentDate: new Date('2026-12-24'), amount: 55_106.58 },
+      { paymentDate: new Date('2027-03-25'), amount: 16_144 },
+    ],
+    vests,
+  );
+  expect([...byVest]).toStrictEqual([
+    ['november', 55_106.58],
+    ['february', 16_144],
+  ]);
+  expect(unmatched.map((refund) => refund.amount)).toStrictEqual([10]);
 });

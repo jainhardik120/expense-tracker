@@ -1,4 +1,4 @@
-import { MS_PER_DAY } from '@/types';
+import { MS_PER_DAY, PERCENTAGE_DIVISOR } from '@/types';
 
 const INDIA_NEW_REGIME_STANDARD_DEDUCTION = 75_000;
 const INDIA_HEALTH_EDUCATION_CESS_RATE = 0.04;
@@ -190,6 +190,7 @@ export const getSalaryLineTotals = (
   let deductions = 0;
   let taxableIncome = 0;
   let tds = 0;
+  let taxRefund = 0;
   for (const component of components) {
     if (component.kind === 'earning') {
       earnings += component.amount;
@@ -203,7 +204,11 @@ export const getSalaryLineTotals = (
       }
     }
     if (component.classification === 'tax_withholding') {
-      tds += component.kind === 'deduction' ? component.amount : -component.amount;
+      if (component.kind === 'deduction') {
+        tds += component.amount;
+      } else {
+        taxRefund += component.amount;
+      }
     }
   }
   return {
@@ -212,6 +217,7 @@ export const getSalaryLineTotals = (
     taxableIncome: roundMoney(Math.max(0, taxableIncome)),
     net: roundMoney(earnings - deductions),
     tds: roundMoney(tds),
+    taxRefund: roundMoney(taxRefund),
   };
 };
 
@@ -348,4 +354,56 @@ export const calculateIndiaNewRegimeTax = ({
     totalTax: roundMoney(beforeCess.tax + cess),
     marginalRate: roundMoney(marginalProbe),
   };
+};
+
+export const formatTaxRate = (tax: number, amount: number) =>
+  `${(amount === 0 ? 0 : (tax / amount) * PERCENTAGE_DIVISOR).toFixed(1)}%`;
+
+export type IncomeTaxLayer = {
+  key: string;
+  amount: number;
+  from: number;
+  to: number;
+  tax: number;
+};
+
+export const stackIncomeTax = (
+  incomes: { key: string; amount: number }[],
+  settings: { standardDeduction?: number; otherDeductions?: number } = {},
+): IncomeTaxLayer[] => {
+  let gross = 0;
+  let below = calculateIndiaNewRegimeTax({ salaryTaxableIncome: 0, ...settings });
+  return incomes.map(({ key, amount }) => {
+    gross += amount;
+    const above = calculateIndiaNewRegimeTax({ salaryTaxableIncome: gross, ...settings });
+    const layer = {
+      key,
+      amount: roundMoney(amount),
+      from: below.taxableIncome,
+      to: above.taxableIncome,
+      tax: roundMoney(above.totalTax - below.totalTax),
+    };
+    below = above;
+    return layer;
+  });
+};
+
+export const matchRefundsToVests = (
+  refunds: { paymentDate: Date; amount: number }[],
+  vests: { id: string; vestDate: Date }[],
+): { byVest: Map<string, number>; unmatched: { paymentDate: Date; amount: number }[] } => {
+  const ordered = vests.toSorted(
+    (left, right) => left.vestDate.getTime() - right.vestDate.getTime(),
+  );
+  const byVest = new Map<string, number>();
+  const unmatched: { paymentDate: Date; amount: number }[] = [];
+  for (const refund of refunds) {
+    const vest = ordered.findLast((candidate) => candidate.vestDate <= refund.paymentDate);
+    if (vest === undefined) {
+      unmatched.push(refund);
+      continue;
+    }
+    byVest.set(vest.id, roundMoney((byVest.get(vest.id) ?? 0) + refund.amount));
+  }
+  return { byVest, unmatched };
 };

@@ -7,120 +7,117 @@ import { Trash2 } from 'lucide-react';
 import { DataTable } from '@/components/data-table/data-table';
 import DeleteConfirmationDialog from '@/components/delete-confirmation-dialog';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { ZonedDate } from '@/components/zoned-date';
 import { useDataTable } from '@/hooks/use-data-table';
 import { formatCurrency } from '@/lib/format';
+import { formatTaxRate } from '@/lib/salary';
 import type { ColumnDef } from '@/lib/table';
 import { api } from '@/server/react';
 
 import { BonusDialog } from './salary-dialogs';
 import { type SalaryData } from './shared';
 
-type Bonus = SalaryData['bonuses'][number];
+type OneTimeIncome = SalaryData['oneTimeIncome'][number];
 
-const createBonusColumns = (
+const createColumns = (
   deleteBonus: ReturnType<typeof api.salary.deleteBonus.useMutation>,
   refresh: () => void,
-): ColumnDef<Bonus>[] => [
+): ColumnDef<OneTimeIncome>[] => [
   {
-    id: 'bonus',
-    accessorFn: (bonus) => bonus.componentName,
-    header: 'Bonus',
+    id: 'income',
+    accessorFn: (income) => income.name,
+    header: 'Income',
     cell: ({ row }) => (
-      <div>
-        <p className="font-medium">{row.original.componentName}</p>
+      <div className="whitespace-normal">
+        <p className="font-medium">{row.original.name}</p>
         <p className="text-muted-foreground text-xs">
-          <ZonedDate value={row.original.expectedDate} /> ·{' '}
-          {row.original.actualAmount === null ? 'estimate' : 'reconciled'}
+          <ZonedDate value={row.original.date} />
+          {row.original.isEstimate ? ' · estimate' : ''}
         </p>
       </div>
     ),
   },
   {
     id: 'total',
-    accessorFn: (bonus) => Number(bonus.actualAmount ?? bonus.estimatedAmount),
+    accessorFn: (income) => income.gross,
     header: 'Total',
     cell: ({ row }) => (
-      <span className="font-medium tabular-nums">
-        {formatCurrency(row.original.actualAmount ?? row.original.estimatedAmount)}
-      </span>
+      <div className="tabular-nums">
+        <p className="font-medium">{formatCurrency(row.original.gross)}</p>
+        <p className="text-muted-foreground text-xs">
+          {formatCurrency(row.original.gross - row.original.tax)} net
+        </p>
+      </div>
     ),
     meta: { align: 'right' },
   },
   {
-    id: 'net',
-    accessorFn: (bonus) => bonus.estimatedNet,
-    header: 'Net',
-    cell: ({ row }) =>
-      row.original.estimatedNet === null ? (
-        <span className="text-muted-foreground text-xs">In payroll</span>
-      ) : (
-        <span className="tabular-nums">{formatCurrency(row.original.estimatedNet)}</span>
-      ),
+    id: 'tax',
+    accessorFn: (income) => income.tax,
+    header: 'Tax due',
+    cell: ({ row }) => (
+      <div className="tabular-nums">
+        <p className="font-medium">{formatCurrency(row.original.tax)}</p>
+        <p className="text-muted-foreground text-xs">
+          {formatTaxRate(row.original.tax, row.original.gross)}
+        </p>
+      </div>
+    ),
     meta: { align: 'right' },
   },
   {
     id: 'actions',
     header: '',
-    cell: ({ row }) => (
-      <div className="flex justify-end">
-        <DeleteConfirmationDialog
-          mutation={deleteBonus}
-          mutationInput={{ id: row.original.id }}
-          refresh={refresh}
-        >
-          <Button aria-label={`Delete ${row.original.componentName}`} size="icon" variant="ghost">
-            <Trash2 />
-          </Button>
-        </DeleteConfirmationDialog>
-      </div>
-    ),
+    cell: ({ row }) =>
+      row.original.source === 'rsu' ? null : (
+        <div className="flex justify-end">
+          <DeleteConfirmationDialog
+            mutation={deleteBonus}
+            mutationInput={{ id: row.original.id }}
+            refresh={refresh}
+          >
+            <Button aria-label={`Delete ${row.original.name}`} size="icon" variant="ghost">
+              <Trash2 />
+            </Button>
+          </DeleteConfirmationDialog>
+        </div>
+      ),
   },
 ];
 
 export const BonusesCard = ({ data, refresh }: { data: SalaryData; refresh: () => void }) => {
   const deleteBonus = api.salary.deleteBonus.useMutation();
-  const columns = useMemo(() => createBonusColumns(deleteBonus, refresh), [deleteBonus, refresh]);
-  const { table } = useDataTable({ data: data.bonuses, columns, pageCount: -1 });
-  const pending = data.bonuses.reduce(
-    (totals, bonus) =>
-      bonus.estimatedTax === null || bonus.estimatedNet === null
-        ? totals
-        : {
-            gross: totals.gross + Number(bonus.actualAmount ?? bonus.estimatedAmount),
-            tax: totals.tax + bonus.estimatedTax,
-            net: totals.net + bonus.estimatedNet,
-            count: totals.count + 1,
-          },
-    { gross: 0, tax: 0, net: 0, count: 0 },
-  );
+  const columns = useMemo(() => createColumns(deleteBonus, refresh), [deleteBonus, refresh]);
+  const { table } = useDataTable({ data: data.oneTimeIncome, columns, pageCount: -1 });
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>One-time bonuses</CardTitle>
+        <CardTitle>One-time bonuses and RSUs</CardTitle>
+        <CardDescription>Tax due counts each one on top of your salary, by date.</CardDescription>
         <CardAction>
           <BonusDialog components={data.components} onSaved={refresh} />
         </CardAction>
       </CardHeader>
-      <CardContent className="space-y-3">
-        {data.bonuses.length === 0 ? (
-          <p className="text-muted-foreground text-sm">No bonuses planned.</p>
+      <CardContent>
+        {data.oneTimeIncome.length === 0 ? (
+          <p className="text-muted-foreground text-sm">No bonuses or RSU vests this year.</p>
         ) : (
           <DataTable
             background={false}
             enablePagination={false}
-            getItemValue={(bonus) => bonus.id}
+            getItemValue={(income) => income.id}
             showBorder={false}
             table={table}
           />
-        )}
-        {pending.count === 0 ? null : (
-          <p className="text-muted-foreground text-sm">
-            Pending estimates: {formatCurrency(pending.gross)} gross · {formatCurrency(pending.tax)}{' '}
-            tax · {formatCurrency(pending.net)} net
-          </p>
         )}
       </CardContent>
     </Card>

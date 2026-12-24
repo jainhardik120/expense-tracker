@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { getFinancialYearStart } from '@/lib/salary';
 import {
   addRsuVests,
   deleteRsuVest,
@@ -9,6 +10,7 @@ import {
   releaseRsuVest,
   undoRsuRelease,
 } from '@/server/helpers/investment/rsu';
+import { getSalaryPageData } from '@/server/routers/salary';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 
 const positiveNumber = z
@@ -28,7 +30,30 @@ const nonNegativeNumber = z
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 
 export const rsuRouter = createTRPCRouter({
-  getSummary: protectedProcedure.query(({ ctx }) => getRsuSummary(ctx.db, ctx.user.id)),
+  getSummary: protectedProcedure.query(async ({ ctx }) => {
+    const { grants } = await getRsuSummary(ctx.db, ctx.user.id);
+    const vests = grants.flatMap((grant) => grant.vests);
+    const currentYear = getFinancialYearStart(new Date());
+    const years = new Set(
+      vests
+        .map((vest) => getFinancialYearStart(vest.vestDate))
+        .filter((year) => year <= currentYear),
+    );
+    const salaryYears = await Promise.all(
+      [...years].map((year) => getSalaryPageData(ctx.db, ctx.user.id, year)),
+    );
+    const taxById = new Map(
+      salaryYears.flatMap(({ oneTimeIncome }) =>
+        oneTimeIncome.map(({ id, tax, gross, refund }) => [id, { tax, gross, refund }] as const),
+      ),
+    );
+    return {
+      grants: grants.map((grant) => ({
+        ...grant,
+        vests: grant.vests.map((vest) => ({ ...vest, taxDue: taxById.get(vest.id) ?? null })),
+      })),
+    };
+  }),
 
   addVests: protectedProcedure
     .input(

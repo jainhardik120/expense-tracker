@@ -202,6 +202,33 @@ export const getRsuSummary = async (db: Database, userId: string, asOf = new Dat
   };
 };
 
+export const loadRsuIncome = async (db: Database, userId: string) => {
+  const rows = await db
+    .select({ vest: rsuVests, grant: investments })
+    .from(rsuVests)
+    .innerJoin(investments, eq(investments.id, rsuVests.grantId))
+    .where(eq(rsuVests.userId, userId))
+    .orderBy(asc(rsuVests.vestDate));
+  const waiting = rows.filter(({ vest }) => !vest.isReleased);
+  const instruments = await loadInstrumentRows(
+    waiting.map(({ grant }) => grantInstrumentKey(grant)),
+  );
+  return rows.map(({ vest, grant }) => {
+    const { units, isReleased, vestDate, perquisiteInr, taxWithheldInr } = describeVest(vest);
+    const quote = storedQuote(instruments.get(grantInstrumentKey(grant)));
+    const estimate = quote === null ? 0 : units * quote.unitPriceInr;
+    return {
+      id: vest.id,
+      instrumentCode: grant.instrumentCode ?? '',
+      vestDate,
+      units,
+      isReleased,
+      gross: round(isReleased ? (perquisiteInr ?? 0) : estimate, AMOUNT_DECIMALS),
+      withheld: isReleased ? round(taxWithheldInr ?? 0, AMOUNT_DECIMALS) : null,
+    };
+  });
+};
+
 const loadOwnedGrant = async (db: Database, userId: string, grantId: string) => {
   const rows = await db
     .select()

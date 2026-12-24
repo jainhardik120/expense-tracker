@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/card';
 import { useDataTable } from '@/hooks/use-data-table';
 import { DATE_FORMAT, formatCurrency } from '@/lib/format';
+import { formatTaxRate } from '@/lib/salary';
 import type { ColumnDef } from '@/lib/table';
 import { api } from '@/server/react';
 import { type RouterOutput } from '@/server/routers';
@@ -315,17 +316,19 @@ const createVestColumns = (refresh: Refresh): ColumnDef<VestRow>[] => [
     meta: { align: 'right' },
   },
   {
-    id: 'withheld',
-    accessorFn: (vest) => vest.unitsWithheld,
-    header: 'Withheld',
-    cell: ({ row }) => optional(row.original.unitsWithheld, formatUnits),
-    meta: { align: 'right' },
-  },
-  {
     id: 'delivered',
     accessorFn: (vest) => vest.unitsReleased,
     header: 'Delivered',
-    cell: ({ row }) => optional(row.original.unitsReleased, formatUnits),
+    cell: ({ row }) => (
+      <div>
+        <p>{optional(row.original.unitsReleased, formatUnits)}</p>
+        {row.original.unitsWithheld === null ? null : (
+          <p className="text-muted-foreground text-xs">
+            {formatUnits(row.original.unitsWithheld)} withheld
+          </p>
+        )}
+      </div>
+    ),
     meta: { align: 'right' },
   },
   {
@@ -339,7 +342,36 @@ const createVestColumns = (refresh: Refresh): ColumnDef<VestRow>[] => [
     id: 'taxWithheld',
     accessorFn: (vest) => vest.taxWithheldInr,
     header: 'Tax withheld',
-    cell: ({ row }) => optional(row.original.taxWithheldInr, (amount) => formatCurrency(amount)),
+    cell: ({ row }) => (
+      <div>
+        <p>{optional(row.original.taxWithheldInr, (amount) => formatCurrency(amount))}</p>
+        {row.original.taxDue === null || row.original.taxDue.refund === 0 ? null : (
+          <p className="text-muted-foreground text-xs">
+            {formatCurrency(row.original.taxDue.refund)} refunded
+          </p>
+        )}
+      </div>
+    ),
+    meta: { align: 'right' },
+  },
+  {
+    id: 'taxDue',
+    accessorFn: (vest) => vest.taxDue?.tax,
+    header: 'Tax due',
+    cell: ({ row }) => {
+      const { taxDue } = row.original;
+      return taxDue === null ? (
+        '-'
+      ) : (
+        <div>
+          <p>{formatCurrency(taxDue.tax)}</p>
+          <p className="text-muted-foreground text-xs">
+            {formatTaxRate(taxDue.tax, taxDue.gross)}
+            {row.original.isReleased ? '' : ' · estimate'}
+          </p>
+        </div>
+      );
+    },
     meta: { align: 'right' },
   },
   {

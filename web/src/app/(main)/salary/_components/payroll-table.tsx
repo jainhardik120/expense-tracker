@@ -58,7 +58,16 @@ const createPayrollColumns = (data: SalaryData, refresh: () => void): ColumnDef<
     id: 'earnings',
     accessorFn: (row) => row.totals.earnings,
     header: 'Earnings',
-    cell: ({ row }) => money(row.original.totals.earnings),
+    cell: ({ row }) => (
+      <div>
+        {money(row.original.totals.earnings)}
+        {row.original.totals.taxRefund === 0 ? null : (
+          <p className="text-muted-foreground text-xs">
+            incl. {formatCurrency(row.original.totals.taxRefund)} tax refund
+          </p>
+        )}
+      </div>
+    ),
     meta: { align: 'right', label: 'Earnings' },
   },
   {

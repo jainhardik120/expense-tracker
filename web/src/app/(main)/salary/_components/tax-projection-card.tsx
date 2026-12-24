@@ -1,42 +1,58 @@
 'use client';
 
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { formatCurrency } from '@/lib/format';
+import { formatTaxRate } from '@/lib/salary';
 
 import { TaxProjectionDialog } from './salary-dialogs';
 import { type SalaryData } from './shared';
 
-const Row = ({ label, value, strong }: { label: string; value: string; strong?: boolean }) => (
-  <>
-    <span className={strong === true ? 'border-t pt-3 font-semibold' : 'text-muted-foreground'}>
-      {label}
-    </span>
-    <span
-      className={`text-right tabular-nums ${strong === true ? 'border-t pt-3 font-semibold' : 'font-medium'}`}
-    >
-      {value}
-    </span>
-  </>
-);
-
 export const TaxProjectionCard = ({ data }: { data: SalaryData }) => {
-  const { tax } = data.summary;
+  const { tax, actualTds } = data.summary;
+  const remaining = tax.totalTax - actualTds;
   return (
     <Card>
       <CardHeader>
         <CardTitle>Tax projection</CardTitle>
+        <CardDescription>What each part of your income adds to the year’s tax.</CardDescription>
         <CardAction>
           <TaxProjectionDialog data={data} />
         </CardAction>
       </CardHeader>
-      <CardContent className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-        <Row label="Gross taxable inputs" value={formatCurrency(tax.grossTaxableIncome)} />
-        <Row label="Taxable after deductions" value={formatCurrency(tax.taxableIncome)} />
-        <Row label="Slab tax" value={formatCurrency(tax.slabTax)} />
-        <Row label="Rebate / marginal relief" value={`− ${formatCurrency(tax.rebate)}`} />
-        <Row label="Surcharge" value={formatCurrency(tax.surcharge)} />
-        <Row label="Health & education cess" value={formatCurrency(tax.cess)} />
-        <Row label="Projected tax" strong value={formatCurrency(tax.totalTax)} />
+      <CardContent className="space-y-3 text-sm">
+        {data.taxLayers.map((layer) => (
+          <div key={layer.key} className="flex items-baseline justify-between gap-4">
+            <span className="text-muted-foreground">
+              {layer.name}
+              {layer.isEstimate ? ' (estimate)' : ''}
+            </span>
+            <span className="whitespace-nowrap tabular-nums">
+              <span className="text-muted-foreground mr-2 text-xs">
+                {formatTaxRate(layer.tax, layer.amount)}
+              </span>
+              <span className="font-medium">{formatCurrency(layer.tax)}</span>
+            </span>
+          </div>
+        ))}
+        <div className="flex items-baseline justify-between gap-4 border-t pt-3 font-semibold">
+          <span>Projected tax</span>
+          <span className="tabular-nums">{formatCurrency(tax.totalTax)}</span>
+        </div>
+        <div className="flex items-baseline justify-between gap-4">
+          <span className="text-muted-foreground">Deducted so far</span>
+          <span className="font-medium tabular-nums">− {formatCurrency(actualTds)}</span>
+        </div>
+        <div className="flex items-baseline justify-between gap-4 border-t pt-3 font-semibold">
+          <span>{remaining < 0 ? 'Estimated refund' : 'Estimated remaining'}</span>
+          <span className="tabular-nums">{formatCurrency(Math.abs(remaining))}</span>
+        </div>
       </CardContent>
     </Card>
   );

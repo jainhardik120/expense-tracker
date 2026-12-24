@@ -39,11 +39,14 @@ import {
   getFinancialYearRange,
   getFinancialYearStart,
   getSalaryLineTotals,
+  matchRefundsToVests,
   MIDDAY_UTC_HOUR,
   reconcileSalaryTdsForecast,
   type SalaryScheduleComponent,
+  stackIncomeTax,
 } from '@/lib/salary';
 import { getStatementAttributes } from '@/server/helpers/emi';
+import { loadRsuIncome } from '@/server/helpers/investment/rsu';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import {
   createSalaryBonusSchema,
@@ -63,6 +66,8 @@ const monthKey = (date: Date) =>
   `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 const paymentKey = (revisionId: string, periodStart: Date) =>
   `${revisionId}:${monthKey(periodStart)}`;
+const SALARY_LAYER = 'salary';
+const ESTIMATE_LAYER = 'estimate';
 const DAY_KEY_LENGTH = 10;
 const dayKey = (date: Date) => date.toISOString().slice(0, DAY_KEY_LENGTH);
 const toNumber = (value: string | number | null) => (value === null ? 0 : Number(value));
@@ -111,6 +116,7 @@ export const getSalaryPageData = instrumentedFunction(
       settingsRows,
       taxableStatementRows,
       epfoCredits,
+      rsuVests,
     ] = await Promise.all([
       db
         .select()
@@ -210,6 +216,7 @@ export const getSalaryPageData = instrumentedFunction(
         .select({ salaryPaymentId: investments.salaryPaymentId })
         .from(investments)
         .where(and(eq(investments.userId, userId), isNotNull(investments.salaryPaymentId))),
+      loadRsuIncome(db, userId),
     ]);
 
     const componentById = new Map(components.map((component) => [component.id, component]));
@@ -358,14 +365,37 @@ export const getSalaryPageData = instrumentedFunction(
     const baseFutureRows = baseRows
       .filter((row) => row.status !== 'actual' && row.paymentDate >= now)
       .toSorted((left, right) => left.paymentDate.getTime() - right.paymentDate.getTime());
-    const annualTaxableIncome = [...baseActualRows, ...baseFutureRows].reduce(
-      (total, row) => total + row.totals.taxableIncome,
+    const countedRows = [...baseActualRows, ...baseFutureRows];
+    const vestsInYear = rsuVests.filter(
+      (vest) => getFinancialYearStart(vest.vestDate) === financialYearStart,
+    );
+    const refunds = payments.flatMap((payment) => {
+      const { taxRefund } = getSalaryLineTotals(
+        (paymentLinesByPayment.get(payment.id) ?? []).map((line) => ({
+          ...line,
+          amount: toNumber(line.amount),
+        })),
+      );
+      return taxRefund === 0 ? [] : [{ paymentDate: payment.paymentDate, amount: taxRefund }];
+    });
+    const { byVest: refundByVest, unmatched: otherRefunds } = matchRefundsToVests(
+      refunds,
+      rsuVests.filter((vest) => vest.isReleased),
+    );
+    const releasedVestTax = vestsInYear.reduce(
+      (total, vest) => total + (vest.withheld ?? 0) - (refundByVest.get(vest.id) ?? 0),
       0,
     );
-    const actualTdsBeforeForecast = baseActualRows.reduce(
-      (total, row) => total + row.totals.tds,
-      0,
-    );
+    const refundedInYear = otherRefunds
+      .filter((refund) => getFinancialYearStart(refund.paymentDate) === financialYearStart)
+      .reduce((total, refund) => total + refund.amount, 0);
+    const annualTaxableIncome =
+      countedRows.reduce((total, row) => total + row.totals.taxableIncome, 0) +
+      vestsInYear.reduce((total, vest) => total + vest.gross, 0);
+    const actualTds =
+      baseActualRows.reduce((total, row) => total + row.totals.tds, 0) +
+      releasedVestTax -
+      refundedInYear;
     const statementTaxableIncome = taxableStatementRows.reduce(
       (total, statement) => total + toNumber(statement.taxableAmount),
       0,
@@ -392,45 +422,110 @@ export const getSalaryPageData = instrumentedFunction(
     const futureScheduleKeys = new Set(
       baseFutureRows.map((row) => paymentKey(row.revisionId, row.periodStart)),
     );
-    const forecastBonuses = unresolvedBonuses
-      .filter((bonus) => {
-        const target = bonusTargetById.get(bonus.id);
-        return target !== undefined && futureScheduleKeys.has(target);
-      })
-      .toSorted((left, right) => left.expectedDate.getTime() - right.expectedDate.getTime());
-    const forecastBonusTaxable = forecastBonuses.reduce(
-      (total, bonus) => total + (bonus.affectsTaxableIncome ? toNumber(bonus.estimatedAmount) : 0),
-      0,
-    );
-    const taxWithoutPendingBonuses = calculateIndiaNewRegimeTax({
-      salaryTaxableIncome: Math.max(0, annualTaxableIncome - forecastBonusTaxable),
-      ...salaryOnlyTaxSettings,
+    const forecastBonuses = unresolvedBonuses.filter((bonus) => {
+      const target = bonusTargetById.get(bonus.id);
+      return target !== undefined && futureScheduleKeys.has(target);
     });
+    const bonusLines = countedRows.flatMap((row) =>
+      row.components.flatMap((line) =>
+        'bonusId' in line && line.bonusId !== null && line.affectsTaxableIncome
+          ? [
+              {
+                bonusId: line.bonusId,
+                amount: line.kind === 'earning' ? line.amount : -line.amount,
+              },
+            ]
+          : [],
+      ),
+    );
+    const taxableByBonus = new Map<string, number>();
+    for (const line of bonusLines) {
+      taxableByBonus.set(line.bonusId, (taxableByBonus.get(line.bonusId) ?? 0) + line.amount);
+    }
+    const oneTimeSources = [
+      ...bonusesInYear.map((bonus) => ({
+        id: bonus.id,
+        source: 'bonus' as const,
+        name: bonus.componentName,
+        date: bonus.expectedDate,
+        isEstimate: bonus.actualAmount === null,
+        gross: toNumber(bonus.actualAmount ?? bonus.estimatedAmount),
+        taxable: taxableByBonus.get(bonus.id) ?? 0,
+        withheld: null,
+        refund: 0,
+      })),
+      ...vestsInYear.map((vest) => ({
+        id: vest.id,
+        source: 'rsu' as const,
+        name: `${vest.instrumentCode} RSU · ${vest.units} ${vest.units === 1 ? 'share' : 'shares'}`,
+        date: vest.vestDate,
+        isEstimate: !vest.isReleased,
+        gross: vest.gross,
+        taxable: vest.gross,
+        withheld: vest.withheld,
+        refund: refundByVest.get(vest.id) ?? 0,
+      })),
+    ].toSorted((left, right) => left.date.getTime() - right.date.getTime());
+    const oneTimeTaxable = oneTimeSources.reduce((total, income) => total + income.taxable, 0);
+    const layers = stackIncomeTax(
+      [
+        { key: SALARY_LAYER, amount: annualTaxableIncome - oneTimeTaxable },
+        ...oneTimeSources.map(({ id, taxable }) => ({ key: id, amount: taxable })),
+        ...taxableStatementRows.map((statement) => ({
+          key: statement.id,
+          amount: toNumber(statement.taxableAmount),
+        })),
+        { key: ESTIMATE_LAYER, amount: additionalEstimatedTaxableIncome },
+      ],
+      salaryOnlyTaxSettings,
+    );
+    const taxByKey = new Map(layers.map((layer) => [layer.key, layer]));
+    const oneTimeIncome = oneTimeSources.map((income) => ({
+      ...income,
+      tax: taxByKey.get(income.id)?.tax ?? 0,
+    }));
+    const insideKeys = new Set([SALARY_LAYER, ...oneTimeSources.map(({ id }) => id)]);
+    const outsideLayers = layers.filter((layer) => !insideKeys.has(layer.key));
+    const sourceById = new Map(oneTimeSources.map((income) => [income.id, income]));
+    const taxLayers = [
+      ...layers
+        .filter((layer) => insideKeys.has(layer.key))
+        .map((layer) => {
+          const income = sourceById.get(layer.key);
+          return {
+            ...layer,
+            name: income?.name ?? 'Fixed salary',
+            date: income?.date ?? null,
+            isEstimate: income?.isEstimate ?? false,
+          };
+        }),
+      {
+        key: 'outside',
+        name: 'Outside income',
+        date: null,
+        isEstimate: false,
+        amount: outsideTaxableIncome,
+        from: outsideLayers[0].from,
+        to: outsideLayers.at(-1)?.to ?? outsideLayers[0].from,
+        tax: outsideLayers.reduce((total, layer) => total + layer.tax, 0),
+      },
+    ].filter((layer) => layer.amount !== 0);
+    const forecastVestTax = oneTimeIncome
+      .filter((income) => income.source === 'rsu' && income.isEstimate)
+      .reduce((total, income) => total + income.tax, 0);
     const bonusTdsBySchedule = new Map<string, number>();
-    const bonusTaxById = new Map<string, number>();
-    let cumulativeBonusTaxable = 0;
-    let taxBeforeNextBonus = taxWithoutPendingBonuses.totalTax;
     for (const bonus of forecastBonuses) {
-      bonusTaxById.set(bonus.id, 0);
-      if (!bonus.affectsTaxableIncome) {
-        continue;
-      }
-      cumulativeBonusTaxable += toNumber(bonus.estimatedAmount);
-      const taxIncludingBonus = calculateIndiaNewRegimeTax({
-        salaryTaxableIncome: annualTaxableIncome - forecastBonusTaxable + cumulativeBonusTaxable,
-        ...salaryOnlyTaxSettings,
-      }).totalTax;
-      const incrementalTax = Math.max(0, taxIncludingBonus - taxBeforeNextBonus);
-      bonusTaxById.set(bonus.id, incrementalTax);
       const target = bonusTargetById.get(bonus.id);
       if (target !== undefined) {
-        bonusTdsBySchedule.set(target, (bonusTdsBySchedule.get(target) ?? 0) + incrementalTax);
+        bonusTdsBySchedule.set(
+          target,
+          (bonusTdsBySchedule.get(target) ?? 0) + (taxByKey.get(bonus.id)?.tax ?? 0),
+        );
       }
-      taxBeforeNextBonus = taxIncludingBonus;
     }
     const tdsForecast = reconcileSalaryTdsForecast({
-      annualTax: salaryTax.totalTax,
-      actualTds: actualTdsBeforeForecast,
+      annualTax: salaryTax.totalTax - forecastVestTax,
+      actualTds,
       rows: baseFutureRows.map((row) => {
         const key = paymentKey(row.revisionId, row.periodStart);
         return {
@@ -486,8 +581,8 @@ export const getSalaryPageData = instrumentedFunction(
     });
     const actualRows = rows.filter((row) => row.status === 'actual');
     const futureRows = rows.filter((row) => row.status !== 'actual' && row.paymentDate >= now);
-    const actualTds = actualRows.reduce((total, row) => total + row.totals.tds, 0);
-    const projectedTds = futureRows.reduce((total, row) => total + row.totals.tds, 0);
+    const projectedTds =
+      futureRows.reduce((total, row) => total + row.totals.tds, 0) + forecastVestTax;
 
     return {
       financialYearStart,
@@ -500,19 +595,13 @@ export const getSalaryPageData = instrumentedFunction(
           component: componentById.get(amount.componentId) ?? null,
         })),
       })),
-      bonuses: bonusesInYear.map((bonus) => {
-        const estimatedTax =
-          bonus.actualAmount === null ? (bonusTaxById.get(bonus.id) ?? null) : null;
-        const grossAmount = toNumber(bonus.actualAmount ?? bonus.estimatedAmount);
-        return {
-          ...bonus,
-          estimatedTax,
-          estimatedNet: estimatedTax === null ? null : grossAmount - estimatedTax,
-        };
-      }),
+      bonuses: bonusesInYear,
+      oneTimeIncome,
+      taxLayers,
       taxableStatements: taxableStatementRows.map((statement) => ({
         ...statement,
         taxableAmount: statement.taxableAmount ?? '0',
+        tax: taxByKey.get(statement.id)?.tax ?? 0,
       })),
       taxSettings: settings,
       rows,
@@ -546,7 +635,6 @@ export const getSalaryPageData = instrumentedFunction(
         projectedSalaryTax: salaryTax.totalTax,
         projectedTaxBalance: Math.max(0, salaryTax.totalTax - actualTds),
         projectedYearEndTaxPayable: Math.max(0, tax.totalTax - actualTds - projectedTds),
-        estimatedBonusTax: Math.max(0, salaryTax.totalTax - taxWithoutPendingBonuses.totalTax),
         tax,
         salaryTax,
       },

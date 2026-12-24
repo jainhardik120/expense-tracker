@@ -52,6 +52,7 @@ import {
   type SalaryRevision,
   type SalaryRow,
 } from './shared';
+import { TaxStack } from './tax-stack';
 
 import type { z } from 'zod';
 
@@ -389,6 +390,9 @@ export const TaxSettingsDialog = ({ data, onSaved }: { data: SalaryData; onSaved
 export const TaxProjectionDialog = ({ data }: { data: SalaryData }) => {
   const [open, setOpen] = useState(false);
   const { tax } = data.summary;
+  const rsuIncome = data.oneTimeIncome
+    .filter((income) => income.source === 'rsu')
+    .reduce((total, income) => total + income.gross, 0);
   const projectedTotalTds = data.summary.actualTds + data.summary.projectedTds;
   const projectedTdsPosition = projectedTotalTds - data.summary.salaryTax.totalTax;
 
@@ -408,6 +412,17 @@ export const TaxProjectionDialog = ({ data }: { data: SalaryData }) => {
       <div className="space-y-6">
         <section className="space-y-3">
           <div>
+            <h3 className="font-semibold">How your income fills the slabs</h3>
+            <p className="text-muted-foreground text-xs">
+              Salary fills the lowest slabs, then bonuses and RSU vests by date, then outside
+              income. Tax includes cess.
+            </p>
+          </div>
+          <TaxStack data={data} />
+        </section>
+
+        <section className="space-y-3">
+          <div>
             <h3 className="font-semibold">Taxable income</h3>
             <p className="text-muted-foreground text-xs">
               Salary forecasts, marked taxable statement amounts, and additional income estimates in
@@ -415,10 +430,16 @@ export const TaxProjectionDialog = ({ data }: { data: SalaryData }) => {
             </p>
           </div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg border p-4 text-sm">
-            <span className="text-muted-foreground">Salary taxable components</span>
+            <span className="text-muted-foreground">Salary and bonuses</span>
             <span className="text-right tabular-nums">
-              {formatCurrency(tax.salaryTaxableIncome)}
+              {formatCurrency(tax.salaryTaxableIncome - rsuIncome)}
             </span>
+            {rsuIncome === 0 ? null : (
+              <>
+                <span className="text-muted-foreground">RSU vests</span>
+                <span className="text-right tabular-nums">{formatCurrency(rsuIncome)}</span>
+              </>
+            )}
             <span className="text-muted-foreground">Taxable statement portions</span>
             <span className="text-right tabular-nums">
               {formatCurrency(data.summary.statementTaxableIncome)}
@@ -508,7 +529,7 @@ export const TaxProjectionDialog = ({ data }: { data: SalaryData }) => {
             <span className="text-right tabular-nums">{formatCurrency(tax.surcharge)}</span>
             <span className="text-muted-foreground">Health &amp; education cess (4%)</span>
             <span className="text-right tabular-nums">{formatCurrency(tax.cess)}</span>
-            <span className="border-t pt-2 font-medium">Tax on salary and bonuses</span>
+            <span className="border-t pt-2 font-medium">Tax on salary, bonuses and RSUs</span>
             <span className="border-t pt-2 text-right font-medium tabular-nums">
               {formatCurrency(data.summary.projectedSalaryTax)}
             </span>
@@ -529,8 +550,8 @@ export const TaxProjectionDialog = ({ data }: { data: SalaryData }) => {
           <div>
             <h3 className="font-semibold">TDS position</h3>
             <p className="text-muted-foreground text-xs">
-              Employer TDS is reconciled against salary and bonuses only. Outside income remains a
-              separate year-end estimate.
+              Employer TDS covers salary, bonuses and RSUs, including tax held back in shares less
+              any refund. Outside income remains a separate year-end estimate.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg border p-4 text-sm">

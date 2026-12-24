@@ -38,6 +38,13 @@ const taxableStatementColumns: ColumnDef<TaxableStatement>[] = [
     ),
     meta: { align: 'right' },
   },
+  {
+    id: 'tax',
+    accessorFn: (statement) => statement.tax,
+    header: 'Tax due',
+    cell: ({ row }) => <span className="tabular-nums">{formatCurrency(row.original.tax)}</span>,
+    meta: { align: 'right' },
+  },
 ];
 
 const Tile = ({ label, value, tone }: { label: string; value: string; tone?: string }) => (
