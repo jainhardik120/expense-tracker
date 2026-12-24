@@ -6,6 +6,8 @@ object APIRoutes {
     const val BASE_URL = BuildConfig.AUTH_RESOURCE
 
     const val SEND_NOTIFICATION = "${BASE_URL}/sms-notifications"
+    const val ATTACHMENTS = "${BASE_URL}/attachments"
+    const val ATTACHMENTS_MATCH = "${BASE_URL}/attachments/match"
     const val STATEMENTS = "${BASE_URL}/statements"
     const val SUMMARY = "${BASE_URL}/summary"
     const val SUMMARY_CHARTS = "${BASE_URL}/summary/charts"

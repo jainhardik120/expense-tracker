@@ -1,6 +1,10 @@
 package com.jainhardik120.expensetracker.data.remote
 
 import com.jainhardik120.expensetracker.data.entity.AccountItem
+import com.jainhardik120.expensetracker.data.entity.AttachmentMatchBody
+import com.jainhardik120.expensetracker.data.entity.AttachmentMatchResponse
+import com.jainhardik120.expensetracker.data.entity.CreateAttachmentBody
+import com.jainhardik120.expensetracker.data.entity.CreateAttachmentResult
 import com.jainhardik120.expensetracker.data.entity.CreateSelfTransferBody
 import com.jainhardik120.expensetracker.data.entity.ChartData
 import com.jainhardik120.expensetracker.data.entity.CreateStatementBody
@@ -429,6 +433,26 @@ class ExpenseTrackerAPIImpl(
         return performApiRequest {
             requestBuilder<UpdateSmsNotificationBody, IDResult>(
                 url = APIRoutes.smsNotification(id), method = HttpMethod.Patch, body = body
+            )
+        }
+    }
+
+    override suspend fun matchAttachment(
+        body: AttachmentMatchBody
+    ): Result<AttachmentMatchResponse, MessageError> {
+        return performApiRequest {
+            requestBuilder<AttachmentMatchBody, AttachmentMatchResponse>(
+                url = APIRoutes.ATTACHMENTS_MATCH, method = HttpMethod.Post, body = body
+            )
+        }
+    }
+
+    override suspend fun createAttachment(
+        body: CreateAttachmentBody
+    ): Result<CreateAttachmentResult, MessageError> {
+        return performApiRequest {
+            requestBuilder<CreateAttachmentBody, CreateAttachmentResult>(
+                url = APIRoutes.ATTACHMENTS, method = HttpMethod.Post, body = body
             )
         }
     }

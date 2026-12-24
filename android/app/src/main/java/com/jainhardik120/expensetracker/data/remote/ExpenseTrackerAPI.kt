@@ -1,6 +1,10 @@
 package com.jainhardik120.expensetracker.data.remote
 
 import com.jainhardik120.expensetracker.data.entity.AccountItem
+import com.jainhardik120.expensetracker.data.entity.AttachmentMatchBody
+import com.jainhardik120.expensetracker.data.entity.AttachmentMatchResponse
+import com.jainhardik120.expensetracker.data.entity.CreateAttachmentBody
+import com.jainhardik120.expensetracker.data.entity.CreateAttachmentResult
 import com.jainhardik120.expensetracker.data.entity.CreateSelfTransferBody
 import com.jainhardik120.expensetracker.data.entity.ChartData
 import com.jainhardik120.expensetracker.data.entity.CreateStatementBody
@@ -33,6 +37,8 @@ import com.jainhardik120.expensetracker.data.entity.TimelineDay
 import com.jainhardik120.expensetracker.data.entity.WidgetSummary
 
 interface ExpenseTrackerAPI {
+    suspend fun matchAttachment(body: AttachmentMatchBody): Result<AttachmentMatchResponse, MessageError>
+    suspend fun createAttachment(body: CreateAttachmentBody): Result<CreateAttachmentResult, MessageError>
     suspend fun sendNotification(body: SMSNotificationBody): Result<IDResult, MessageError>
     suspend fun getStatements(
         page: Int,
