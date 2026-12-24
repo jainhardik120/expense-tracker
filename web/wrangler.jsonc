@@ -10,6 +10,7 @@
   "base_dir": ".open-next",
   "rules": [
     { "type": "ESModule", "globs": ["server/entry.js"], "fallthrough": false },
+    { "type": "CommonJS", "globs": ["server/modules/*.cjs"], "fallthrough": false },
     { "type": "CompiledWasm", "globs": ["server/*.wasm"], "fallthrough": false },
   ],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
