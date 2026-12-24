@@ -50,6 +50,7 @@ oauthPlugin.init = async (ctx) => {
 
 export const auth = betterAuth({
   appName: 'Expense Tracker',
+  advanced: { ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       await recoverRotatedRefreshToken(ctx);
