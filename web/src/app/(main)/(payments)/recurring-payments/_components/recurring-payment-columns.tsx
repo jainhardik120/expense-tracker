@@ -89,12 +89,34 @@ export const createRecurringPaymentColumns = (
     cell: ({ row }) => <ZonedDate fallback="N/A" value={row.original.endDate} />,
   },
   {
+    accessorKey: 'nextPaymentDate',
+    header: 'Next Due',
+    cell: ({ row }) => <ZonedDate fallback="-" value={row.original.nextPaymentDate} />,
+  },
+  {
     id: 'status',
     header: 'Status',
     cell: ({ row }) => {
       const active = isActive(row.original);
+      const { missedDates } = row.original;
+      const lastMissed = missedDates.at(-1);
       return (
-        <Badge variant={active ? 'default' : 'secondary'}>{active ? 'Active' : 'Inactive'}</Badge>
+        <div>
+          <span className="flex items-center gap-2">
+            <Badge variant={active ? 'default' : 'secondary'}>
+              {active ? 'Active' : 'Inactive'}
+            </Badge>
+            {missedDates.length === 0 ? null : (
+              <Badge variant="destructive">{missedDates.length} missed</Badge>
+            )}
+          </span>
+          {lastMissed === undefined ? null : (
+            <p className="text-muted-foreground mt-1 text-xs">
+              {missedDates.length === 1 ? 'due ' : 'latest due '}
+              <ZonedDate value={lastMissed} />
+            </p>
+          )}
+        </div>
       );
     },
   },

@@ -280,10 +280,12 @@ export const generatePaymentSchedule = (
   }
 
   if (nextPaymentDate === null && isRecurringPaymentActive(recurringPayment)) {
-    const lastScheduledDate =
-      schedule.length > 0 ? schedule[schedule.length - 1].scheduledDate : startDate;
-    const nextDate = getNextPaymentDate(lastScheduledDate, recurringPayment.frequency, multiplier);
-    if (!isBefore(nextDate, now)) {
+    const lastScheduledDate = schedule.at(-1)?.scheduledDate;
+    const nextDate =
+      lastScheduledDate === undefined
+        ? startDate
+        : getNextPaymentDate(lastScheduledDate, recurringPayment.frequency, multiplier);
+    if (!isBefore(nextDate, now) && (endDate === null || nextDate <= endDate)) {
       nextPaymentDate = nextDate;
     }
   }

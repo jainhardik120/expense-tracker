@@ -58,6 +58,8 @@ const recurringPaymentFormFields: FormField<z.input<typeof createRecurringPaymen
     name: 'endDate',
     label: 'End Date (Optional)',
     type: 'date',
+    clearable: true,
+    description: 'Leave empty if it has no end.',
   },
 ];
 

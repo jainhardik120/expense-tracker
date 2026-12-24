@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { format, parse } from 'date-fns';
-import { Calendar as CalendarIcon } from 'lucide-react';
+import { Calendar as CalendarIcon, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -10,9 +10,21 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 
 const DATE_FORMAT = 'dd-MM-yyyy';
 
-const DateInput = (props: { date: Date; onChange: (date: Date) => void }) => {
+const toText = (date: Date | null) => (date === null ? '' : format(date, DATE_FORMAT));
+
+const DateInput = (props: {
+  date: Date | null;
+  onChange: (date: Date) => void;
+  onClear?: () => void;
+}) => {
+  const canClear = props.onClear !== undefined && props.date !== null;
   const [open, setOpen] = useState(false);
-  const [dateString, setDateString] = useState(format(props.date, DATE_FORMAT));
+  const [dateString, setDateString] = useState(() => toText(props.date));
+
+  const clear = () => {
+    setDateString('');
+    props.onClear?.();
+  };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setDateString(e.target.value);
@@ -23,11 +35,15 @@ const DateInput = (props: { date: Date; onChange: (date: Date) => void }) => {
   };
 
   const handleInputBlur = () => {
+    if (dateString.trim() === '' && props.onClear !== undefined) {
+      clear();
+      return;
+    }
     const parsed = parse(dateString, DATE_FORMAT, new Date());
     if (!isNaN(parsed.getTime()) && RegExp(/^\d{2}-\d{2}-\d{4}$/).test(dateString)) {
       props.onChange(parsed);
     } else {
-      setDateString(format(props.date, DATE_FORMAT));
+      setDateString(toText(props.date));
     }
   };
   return (
@@ -37,13 +53,24 @@ const DateInput = (props: { date: Date; onChange: (date: Date) => void }) => {
           <div className="pointer-events-none absolute inset-0" />
         </PopoverTrigger>
         <Input
-          className="w-full pr-10"
+          className={canClear ? 'w-full pr-16' : 'w-full pr-10'}
           placeholder="dd-mm-yyyy"
           type="text"
           value={dateString}
           onBlur={handleInputBlur}
           onChange={handleInputChange}
         />
+        {canClear ? (
+          <Button
+            aria-label="Clear date"
+            className="absolute top-1/2 right-9 size-6 -translate-y-1/2 p-0"
+            type="button"
+            variant="ghost"
+            onClick={clear}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        ) : null}
         <Button
           className="absolute top-1/2 right-2 size-6 -translate-y-1/2 p-0"
           type="button"
@@ -66,9 +93,9 @@ const DateInput = (props: { date: Date; onChange: (date: Date) => void }) => {
       >
         <Calendar
           captionLayout="dropdown"
-          defaultMonth={props.date}
+          defaultMonth={props.date ?? undefined}
           mode="single"
-          selected={props.date}
+          selected={props.date ?? undefined}
           onSelect={(changedDate) => {
             if (changedDate !== undefined) {
               props.onChange(changedDate);

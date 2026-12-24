@@ -43,6 +43,7 @@ export type FormField<T extends FieldValues = FieldValues> = {
   render?: (field: ControllerRenderProps<T, Path<T>>) => ReactNode;
   displayCondition?: ((values: T) => boolean) | boolean;
   valueWhenHidden?: PathValue<T, Path<T>>;
+  clearable?: boolean;
 };
 
 export const isFieldVisible = <T extends FieldValues = FieldValues>(
@@ -144,13 +145,20 @@ const RenderedTimeInput = <T extends FieldValues = FieldValues>(props: FieldProp
 );
 
 const RenderedDateInput = <T extends FieldValues = FieldValues>(props: FieldProps<T>) => {
-  const fieldDate = props.field.value;
+  const fieldDate = (props.field.value ?? null) as Date | null;
   return (
     <DateInput
       date={fieldDate}
       onChange={(date) => {
-        props.field.onChange(withDatePart(fieldDate, date));
+        props.field.onChange(fieldDate === null ? date : withDatePart(fieldDate, date));
       }}
+      onClear={
+        props.formField.clearable === true
+          ? () => {
+              props.field.onChange(null);
+            }
+          : undefined
+      }
     />
   );
 };

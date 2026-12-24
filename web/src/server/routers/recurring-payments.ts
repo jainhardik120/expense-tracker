@@ -51,6 +51,16 @@ const linkedToPayment = and(
   eq(statementAttribute('recurringPaymentId'), asText(recurringPayments.id)),
 );
 
+const paymentDates = async (input: { startDate: Date; endDate: Date | null }) => {
+  const timezone = await getTimezone();
+  const startDate = startOfDayLocal(input.startDate, timezone);
+  const endDate = input.endDate === null ? null : startOfDayLocal(input.endDate, timezone);
+  if (endDate !== null && endDate < startDate) {
+    throw new Error('The end date must be on or after the start date');
+  }
+  return { startDate, endDate };
+};
+
 const setStatementAttributes = (
   db: Database,
   userId: string,
@@ -110,8 +120,27 @@ export const recurringPaymentsRouter = createTRPCRouter({
 
       const pageCount = Math.ceil(count / input.perPage);
 
+      const timezone = await getTimezone();
+      const linked = await getRecurringLinkedStatements(ctx.db, ctx.user.id);
+      const now = new Date();
+      const withSchedule = payments.map((payment) => {
+        const { schedule, nextPaymentDate } = generatePaymentSchedule(
+          payment,
+          linked.filter((statement) => statement.recurringPaymentId === payment.id),
+          timezone,
+          now,
+        );
+        return {
+          ...payment,
+          nextPaymentDate,
+          missedDates: schedule
+            .filter((entry) => entry.status === 'missed')
+            .map((entry) => entry.scheduledDate),
+        };
+      });
+
       return {
-        recurringPayments: payments,
+        recurringPayments: withSchedule,
         pageCount,
         rowsCount: count,
       };
@@ -120,11 +149,7 @@ export const recurringPaymentsRouter = createTRPCRouter({
   createRecurringPayment: protectedProcedure
     .input(createRecurringPaymentSchema)
     .mutation(async ({ ctx, input }) => {
-      const timezone = await getTimezone();
-
-      const startDate = startOfDayLocal(input.startDate, timezone);
-      const endDate = input.endDate === null ? null : startOfDayLocal(input.endDate, timezone);
-
+      const { startDate, endDate } = await paymentDates(input);
       return ctx.db
         .insert(recurringPayments)
         .values({
@@ -145,10 +170,7 @@ export const recurringPaymentsRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const { id, ...updateData } = input;
-      const timezone = await getTimezone();
-      const startDate = startOfDayLocal(updateData.startDate, timezone);
-      const endDate =
-        updateData.endDate === null ? null : startOfDayLocal(updateData.endDate, timezone);
+      const { startDate, endDate } = await paymentDates(updateData);
       const result = await ctx.db
         .update(recurringPayments)
         .set({ ...updateData, startDate, endDate })
