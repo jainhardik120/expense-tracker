@@ -9,10 +9,12 @@ import { investmentPayments, investments, statements } from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { roundUnits, splitLot } from '@/lib/investment-lots';
 import { isUnitBasedInvestment, normalizeInvestmentKind } from '@/lib/investments';
+import type { SaleCurrency } from '@/types';
 
+import { saleValueInInr } from './fx';
 import { roundCurrency } from './payments';
-import { startOfDay } from './shared';
-import { parseOptionalNumber } from './utils';
+import { startOfDay, USD_CURRENCY } from './shared';
+import { getStockMarketFromInvestment, parseOptionalNumber } from './utils';
 
 const toNumber = (value: string | null) => parseOptionalNumber(value) ?? 0;
 
@@ -72,13 +74,54 @@ const splitPurchasePayments = async (
   }
 };
 
-export const sellInvestmentUnits = (
+type Lot = typeof investments.$inferSelect;
+
+const assertSaleDate = (lot: Lot, soldAt: Date) => {
+  if (startOfDay(soldAt).getTime() < startOfDay(lot.investmentDate).getTime()) {
+    throw badRequest('The sale cannot be before the investment date');
+  }
+};
+
+const assertSaleCurrency = (lot: Lot, currency: SaleCurrency) => {
+  if (currency === USD_CURRENCY && getStockMarketFromInvestment(lot) !== 'US') {
+    throw badRequest('Only US stocks can be sold in dollars');
+  }
+};
+
+export const closeInvestmentLot = (
   db: Database,
   userId: string,
-  input: { id: string; units: string; soldAt: Date; amount: string },
+  input: { id: string; closedAt: Date; closedAmount: string; currency: SaleCurrency },
 ) =>
   atomic(db, userId, async (queue) => {
     const lot = await loadOwnedLot(db, userId, input.id);
+    if (lot.isClosed) {
+      throw badRequest('This investment is already closed');
+    }
+    assertSaleCurrency(lot, input.currency);
+    assertSaleDate(lot, input.closedAt);
+    const closing = {
+      isClosed: true,
+      closedAt: input.closedAt,
+      amount: await saleValueInInr(input.closedAmount, input.currency, input.closedAt),
+    };
+    return queue(
+      db
+        .update(investments)
+        .set(closing)
+        .where(eq(investments.id, lot.id))
+        .returning({ id: investments.id }),
+    ).rows;
+  });
+
+export const sellInvestmentUnits = (
+  db: Database,
+  userId: string,
+  input: { id: string; units: string; soldAt: Date; amount: string; currency: SaleCurrency },
+) =>
+  atomic(db, userId, async (queue) => {
+    const lot = await loadOwnedLot(db, userId, input.id);
+    assertSaleCurrency(lot, input.currency);
     const held = toNumber(lot.units);
     const unitsSold = roundUnits(Number(input.units));
     if (lot.isClosed) {
@@ -93,10 +136,12 @@ export const sellInvestmentUnits = (
     if (unitsSold <= 0 || unitsSold > held) {
       throw badRequest(`Enter between 0 and ${held} units`);
     }
-    if (startOfDay(input.soldAt).getTime() < startOfDay(lot.investmentDate).getTime()) {
-      throw badRequest('The sale cannot be before the investment date');
-    }
-    const closing = { isClosed: true, closedAt: input.soldAt, amount: input.amount };
+    assertSaleDate(lot, input.soldAt);
+    const closing = {
+      isClosed: true,
+      closedAt: input.soldAt,
+      amount: await saleValueInInr(input.amount, input.currency, input.soldAt),
+    };
     if (unitsSold === held) {
       queue(db.update(investments).set(closing).where(eq(investments.id, lot.id)));
       return () => ({ soldInvestmentId: lot.id, unitsSold, unitsLeft: 0 });

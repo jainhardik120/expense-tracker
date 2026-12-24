@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type ControllerRenderProps, useFormContext, useWatch } from 'react-hook-form';
 import { z } from 'zod';
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDebouncedCallback } from '@/hooks/use-debounced-callback';
 import { formatCurrency } from '@/lib/format';
+import { fdMaturityValue } from '@/lib/investment-sale';
 import {
   assetClassLabels,
   assetClassTagValues,
@@ -28,7 +29,7 @@ import {
   stockMarketValues,
 } from '@/lib/investments';
 import { api } from '@/server/react';
-import { amount, createInvestmentSchema, type Investment, sellUnitsSchema } from '@/types';
+import { type createInvestmentSchema, type Investment, investmentFormSchema } from '@/types';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const NOON_HOUR = 12;
@@ -65,18 +66,38 @@ const instrumentCodePlaceholders: Record<InvestmentKindValue, string> = {
   commodities: 'Search commodity (e.g. gold)',
   fd: 'Search FD issuer (e.g. SBI)',
   epfo: 'Enter EPFO account label',
-  other: 'Enter instrument code',
+  other: 'What is it called?',
 };
+
+const instrumentLabels: Record<InvestmentKindValue, string> = {
+  stocks: 'Stock',
+  mutual_funds: 'Fund',
+  crypto: 'Coin',
+  commodities: 'Commodity',
+  fd: 'Bank',
+  epfo: 'Account',
+  other: 'Name',
+};
+
+const matchesWords = (text: string, search: string) =>
+  search
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.toLowerCase().includes(word));
 
 const InstrumentCodeAutocomplete = ({
   field,
+  id,
 }: {
+  id: string;
   field: ControllerRenderProps<InvestmentFormInput, 'instrumentCode'>;
 }) => {
   const { control } = useFormContext<InvestmentFormInput>();
   const investmentKind = useWatch({ control, name: 'investmentKind' });
   const stockMarket = useWatch({ control, name: 'stockMarket' });
+  const [typed, setTyped] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [chosen, setChosen] = useState<{ code: string; label: string } | null>(null);
   const debouncedSetSearchQuery = useDebouncedCallback((next: string) => {
     setSearchQuery(next.trim());
   }, SEARCH_DEBOUNCE_MS);
@@ -84,9 +105,17 @@ const InstrumentCodeAutocomplete = ({
   const normalizedStockMarket = normalizeStockMarket(stockMarket);
   const currentValue = typeof field.value === 'string' ? field.value : '';
 
+  const source = `${normalizedKind}|${normalizedKind === 'stocks' ? normalizedStockMarket : ''}`;
+  const lastSource = useRef(source);
+  const { onChange } = field;
   useEffect(() => {
-    debouncedSetSearchQuery(currentValue);
-  }, [currentValue, debouncedSetSearchQuery]);
+    if (lastSource.current !== source) {
+      lastSource.current = source;
+      onChange('');
+    }
+  }, [source, onChange]);
+
+  const listOnly = isUnitBasedInvestment(normalizedKind);
 
   const { data: pastInstruments } = api.investments.getPastInstruments.useQuery();
   const { data } = api.investments.searchInstruments.useQuery(
@@ -104,7 +133,8 @@ const InstrumentCodeAutocomplete = ({
     const past = (pastInstruments ?? []).filter(
       (item) =>
         item.kind === normalizedKind &&
-        (normalizedKind !== 'stocks' || item.stockMarket === normalizedStockMarket),
+        (normalizedKind !== 'stocks' || item.stockMarket === normalizedStockMarket) &&
+        matchesWords(`${item.name} ${item.code}`, typed),
     );
     const deduped = new Map<string, string>();
     for (const item of [...past, ...(data ?? [])]) {
@@ -116,7 +146,12 @@ const InstrumentCodeAutocomplete = ({
       value,
       label,
     }));
-  }, [data, normalizedKind, normalizedStockMarket, pastInstruments]);
+  }, [data, normalizedKind, normalizedStockMarket, pastInstruments, typed]);
+
+  const past = pastInstruments?.find(
+    (item) => item.kind === normalizedKind && item.code === currentValue,
+  );
+  const pastLabel = past === undefined ? undefined : `${past.name} (${past.code})`;
 
   let placeholder = instrumentCodePlaceholders[normalizedKind];
   if (normalizedKind === 'stocks') {
@@ -128,18 +163,39 @@ const InstrumentCodeAutocomplete = ({
 
   return (
     <Autocomplete
+      allowCustom={!listOnly}
+      filterOptions={false}
+      id={id}
       keepOrder
       options={options}
       placeholder={placeholder}
       value={currentValue}
+      valueLabel={chosen?.code === currentValue ? chosen.label : pastLabel}
+      onSearchChange={(search) => {
+        setTyped(search);
+        debouncedSetSearchQuery(search);
+      }}
       onValueChange={(nextValue) => {
+        const option = options.find((item) => item.value === nextValue);
+        setChosen(option === undefined ? null : { code: option.value, label: option.label });
+        setTyped('');
         field.onChange(nextValue);
       }}
     />
   );
 };
 
-const UnitsInput = ({ field }: { field: ControllerRenderProps<InvestmentFormInput, 'units'> }) => {
+const isUsStock = (values: { investmentKind?: string; stockMarket?: string }) =>
+  normalizeInvestmentKind(values.investmentKind) === 'stocks' &&
+  normalizeStockMarket(values.stockMarket) === 'US';
+
+const UnitsInput = ({
+  field,
+  id,
+}: {
+  field: ControllerRenderProps<InvestmentFormInput, 'units'>;
+  id: string;
+}) => {
   const { control } = useFormContext<InvestmentFormInput>();
   const [investmentAmount, investmentKind, stockMarket] = useWatch({
     control,
@@ -147,9 +203,7 @@ const UnitsInput = ({ field }: { field: ControllerRenderProps<InvestmentFormInpu
   });
   const units = Number(field.value);
   const total = Number(investmentAmount);
-  const isUs =
-    normalizeInvestmentKind(investmentKind) === 'stocks' &&
-    normalizeStockMarket(stockMarket) === 'US';
+  const isUs = isUsStock({ investmentKind, stockMarket });
   return (
     <div className="grid gap-2">
       <Input
@@ -159,12 +213,53 @@ const UnitsInput = ({ field }: { field: ControllerRenderProps<InvestmentFormInpu
         step={UNIT_STEP}
         type="number"
         {...field}
+        id={id}
       />
       {units > 0 && total > 0 ? (
         <p className="text-muted-foreground text-xs">
           {formatCurrency(total / units, isUs ? 'USD' : 'INR')} per unit
         </p>
       ) : null}
+    </div>
+  );
+};
+
+const MaturityAmountInput = ({
+  field,
+  id,
+}: {
+  field: ControllerRenderProps<InvestmentFormInput, 'maturityAmount'>;
+  id: string;
+}) => {
+  const { control } = useFormContext<InvestmentFormInput>();
+  const [principal, rate, from, to] = useWatch({
+    control,
+    name: ['investmentAmount', 'annualRate', 'investmentDate', 'maturityDate'],
+  });
+  const expected = fdMaturityValue(Number(principal), Number(rate), from, to);
+  return (
+    <div className="grid gap-2">
+      <Input
+        max={MAX_UNITS}
+        min={0}
+        placeholder="What the bank pays at the end"
+        step={PAISE_STEP}
+        type="number"
+        {...field}
+        id={id}
+      />
+      {expected === null ? null : (
+        <Button
+          className="h-auto w-fit p-0 text-xs"
+          type="button"
+          variant="link"
+          onClick={() => {
+            field.onChange(expected.toFixed(2));
+          }}
+        >
+          Use {formatCurrency(expected)}, compounded quarterly
+        </Button>
+      )}
     </div>
   );
 };
@@ -186,11 +281,12 @@ const investmentFormFields: FormField<InvestmentFormInput>[] = [
   },
   {
     name: 'instrumentCode',
-    label: 'Instrument Code',
+    label: (values) => instrumentLabels[normalizeInvestmentKind(values.investmentKind)],
     type: 'custom',
-    render: (field) => (
+    render: (field, id) => (
       <InstrumentCodeAutocomplete
         field={field as ControllerRenderProps<InvestmentFormInput, 'instrumentCode'>}
+        id={id}
       />
     ),
   },
@@ -207,9 +303,9 @@ const investmentFormFields: FormField<InvestmentFormInput>[] = [
   },
   {
     name: 'investmentAmount',
-    label: 'Investment Amount',
+    label: (values) => `Amount invested (${isUsStock(values) ? 'USD, $' : 'INR, ₹'})`,
     type: 'number',
-    placeholder: 'Investment Amount',
+    placeholder: 'Total paid, before charges',
     min: 0,
     max: 9999999999,
     step: 0.01,
@@ -218,16 +314,7 @@ const investmentFormFields: FormField<InvestmentFormInput>[] = [
     name: 'maturityDate',
     label: 'Maturity Date',
     type: 'date',
-    displayCondition: (values) => normalizeInvestmentKind(values.investmentKind) === 'fd',
-  },
-  {
-    name: 'maturityAmount',
-    label: 'Maturity Amount',
-    type: 'number',
-    placeholder: 'Maturity Amount',
-    min: 0,
-    max: 9999999999,
-    step: 0.01,
+    clearable: true,
     displayCondition: (values) => normalizeInvestmentKind(values.investmentKind) === 'fd',
   },
   {
@@ -241,11 +328,24 @@ const investmentFormFields: FormField<InvestmentFormInput>[] = [
     displayCondition: (values) => normalizeInvestmentKind(values.investmentKind) === 'fd',
   },
   {
-    name: 'units',
-    label: 'Units / Quantity',
+    name: 'maturityAmount',
+    label: 'Maturity Amount (INR, ₹)',
     type: 'custom',
-    render: (field) => (
-      <UnitsInput field={field as ControllerRenderProps<InvestmentFormInput, 'units'>} />
+    render: (field, id) => (
+      <MaturityAmountInput
+        field={field as ControllerRenderProps<InvestmentFormInput, 'maturityAmount'>}
+        id={id}
+      />
+    ),
+    displayCondition: (values) => normalizeInvestmentKind(values.investmentKind) === 'fd',
+  },
+  {
+    name: 'units',
+    label: (values) =>
+      normalizeInvestmentKind(values.investmentKind) === 'commodities' ? 'Grams' : 'Units',
+    type: 'custom',
+    render: (field, id) => (
+      <UnitsInput field={field as ControllerRenderProps<InvestmentFormInput, 'units'>} id={id} />
     ),
     displayCondition: (values) =>
       requiresInstrumentCode(normalizeInvestmentKind(values.investmentKind)),
@@ -284,7 +384,7 @@ export const CreateInvestmentForm = ({
         isRsu: false,
         investmentDate: todayAtNoon(),
         investmentAmount: '',
-        maturityDate: todayAtNoon(),
+        maturityDate: null,
         maturityAmount: '',
         units: '',
         annualRate: '',
@@ -294,7 +394,7 @@ export const CreateInvestmentForm = ({
       fields={investmentFormFields}
       mutation={mutation}
       refresh={refresh}
-      schema={createInvestmentSchema}
+      schema={investmentFormSchema}
       successToast={() => 'Investment created'}
       titleText="Add Investment"
     />
@@ -329,7 +429,7 @@ export const UpdateInvestmentForm = ({
         isRsu: initialData.isRsu,
         investmentDate: initialData.investmentDate,
         investmentAmount: initialData.rsuGrant?.investmentAmount ?? initialData.investmentAmount,
-        maturityDate: initialData.maturityDate ?? new Date(),
+        maturityDate: initialData.maturityDate,
         maturityAmount: initialData.maturityAmount ?? '',
         units: initialData.rsuGrant?.units ?? initialData.units ?? '',
         annualRate: initialData.annualRate ?? '',
@@ -342,120 +442,21 @@ export const UpdateInvestmentForm = ({
       })}
       mutation={mutation}
       refresh={refresh}
-      schema={createInvestmentSchema}
+      schema={investmentFormSchema}
       successToast={() => 'Investment updated'}
       titleText="Update Investment"
     />
   );
 };
 
-const closeInvestmentSchema = z.object({
-  closedAt: z.date(),
-  closedAmount: amount,
-});
-
-const closeInvestmentFields: FormField<z.input<typeof closeInvestmentSchema>>[] = [
-  {
-    name: 'closedAt',
-    label: 'Closed Date',
-    type: 'datetime',
-  },
-  {
-    name: 'closedAmount',
-    label: 'Closed Amount (INR)',
-    type: 'number',
-    min: 0,
-    max: 9999999999,
-  },
-];
-
-export const CloseInvestmentForm = ({
-  investmentId,
-  refresh,
-  dialog,
-}: {
-  investmentId: string;
-  refresh?: () => void;
-  dialog: DialogControl;
-}) => {
-  const closeMutation = api.investments.closeInvestment.useMutation();
-
-  return (
-    <MutationModal
-      defaultValues={{
-        closedAt: new Date(),
-        closedAmount: '',
-      }}
-      dialog={dialog}
-      fields={closeInvestmentFields}
-      mapInput={(values) => ({
-        id: investmentId,
-        ...values,
-      })}
-      mutation={closeMutation}
-      refresh={refresh}
-      schema={closeInvestmentSchema}
-      successToast={() => 'Investment closed'}
-      titleText="Close Investment"
-    />
-  );
-};
-
-const sellUnitsFields = (unitsHeld: number): FormField<z.input<typeof sellUnitsSchema>>[] => [
-  {
-    name: 'units',
-    label: `Units sold (of ${unitsHeld})`,
-    type: 'number',
-    min: 0,
-    max: unitsHeld,
-    step: UNIT_STEP,
-  },
-  { name: 'soldAt', label: 'Sold on', type: 'datetime' },
-  {
-    name: 'amount',
-    label: 'Sale value (INR)',
-    type: 'number',
-    min: 0,
-    max: MAX_UNITS,
-    step: PAISE_STEP,
-  },
-];
-
-export const SellUnitsForm = ({
-  investmentId,
-  unitsHeld,
-  refresh,
-  dialog,
-}: {
-  investmentId: string;
-  unitsHeld: number;
-  refresh?: () => void;
-  dialog: DialogControl;
-}) => {
-  const sellMutation = api.investments.sellUnits.useMutation();
-
-  return (
-    <MutationModal
-      defaultValues={{ units: '', soldAt: new Date(), amount: '' }}
-      dialog={dialog}
-      fields={sellUnitsFields(unitsHeld)}
-      mapInput={(values) => ({ id: investmentId, ...values })}
-      modalDescription="Enter the full value before bank charges. Link the bank credit from Payments on the sold row."
-      mutation={sellMutation}
-      refresh={refresh}
-      schema={sellUnitsSchema}
-      successToast={({ unitsSold, unitsLeft }) => `Sold ${unitsSold} units, ${unitsLeft} left`}
-      titleText="Sell units"
-    />
-  );
-};
-
 export const DeleteInvestmentDialog = ({
   investmentId,
+  item,
   refresh,
   dialog,
 }: {
   investmentId: string;
+  item: string;
   refresh: () => void;
   dialog: DialogControl;
 }) => {
@@ -463,7 +464,7 @@ export const DeleteInvestmentDialog = ({
   return (
     <DeleteConfirmationDialog
       dialog={dialog}
-      item="this investment"
+      item={item}
       mutation={mutation}
       mutationInput={{ id: investmentId }}
       refresh={refresh}

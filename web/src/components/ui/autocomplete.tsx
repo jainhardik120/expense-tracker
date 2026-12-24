@@ -26,13 +26,24 @@ type AutocompleteProps = {
   value: string;
   onValueChange: (value: string) => void;
   keepOrder?: boolean;
+  allowCustom?: boolean;
+  filterOptions?: boolean;
+  valueLabel?: string;
+  onSearchChange?: (search: string) => void;
 } & React.ComponentProps<'input'>;
+
+const emptyHint = (search: string) =>
+  search === '' ? 'Type to search.' : `Nothing found for "${search}".`;
 
 const Autocomplete = ({
   options,
   value = '',
   onValueChange,
   keepOrder = false,
+  allowCustom = true,
+  filterOptions = true,
+  valueLabel,
+  onSearchChange,
   placeholder = 'Select or type...',
   disabled = false,
   className,
@@ -53,7 +64,7 @@ const Autocomplete = ({
     const ordered = keepOrder
       ? options
       : options.toSorted((a, b) => a.label.localeCompare(b.label));
-    if (searchValue === '') {
+    if (searchValue === '' || !filterOptions) {
       return ordered;
     }
 
@@ -62,15 +73,16 @@ const Autocomplete = ({
         option.label.toLowerCase().includes(searchValue.toLowerCase()) ||
         option.value.toLowerCase().includes(searchValue.toLowerCase()),
     );
-  }, [keepOrder, options, searchValue]);
+  }, [filterOptions, keepOrder, options, searchValue]);
 
   const displayLabel = React.useMemo(() => {
     const option = options.find((opt) => opt.value === internalValue);
-    return option?.label ?? internalValue;
-  }, [internalValue, options]);
+    return option?.label ?? valueLabel ?? internalValue;
+  }, [internalValue, options, valueLabel]);
 
   const handleSelect = (selectedValue: string) => {
-    const newValue = searchValue === '' && selectedValue === internalValue ? '' : selectedValue;
+    const clears = allowCustom && searchValue === '' && selectedValue === internalValue;
+    const newValue = clears ? '' : selectedValue;
     setInternalValue(newValue);
     onValueChange(newValue);
     setOpen(false);
@@ -79,12 +91,16 @@ const Autocomplete = ({
 
   const handleSearchChange = (search: string) => {
     setSearchValue(search);
+    onSearchChange?.(search);
+    if (!allowCustom) {
+      return;
+    }
     setInternalValue(search);
     onValueChange(search);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Enter' && searchValue !== '') {
+    if (allowCustom && e.key === 'Enter' && searchValue !== '') {
       setInternalValue(searchValue);
       onValueChange(searchValue);
       setOpen(false);
@@ -145,7 +161,10 @@ const Autocomplete = ({
           />
           <CommandList className="max-h-full">
             <CommandEmpty>
-              {searchValue !== '' && <>Press Enter to use &quot;{searchValue}&quot;</>}
+              {searchValue !== '' && allowCustom ? (
+                <>Press Enter to use &quot;{searchValue}&quot;</>
+              ) : null}
+              {allowCustom ? null : emptyHint(searchValue)}
             </CommandEmpty>
             {filteredOptions.length > 0 && (
               <CommandGroup className="max-h-[18.75rem] overflow-x-hidden overflow-y-auto">

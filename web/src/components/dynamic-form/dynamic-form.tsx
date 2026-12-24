@@ -135,10 +135,13 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
         }
       >
         <div className={cn('grid gap-4 p-1', className)}>
-          {fields.map((field) => {
-            if (!isFieldVisible(field, values)) {
+          {fields.map((declared) => {
+            if (!isFieldVisible(declared, values)) {
               return null;
             }
+            const label =
+              typeof declared.label === 'function' ? declared.label(values) : declared.label;
+            const field = { ...declared, label };
             return (
               <FormFieldPrimitive
                 key={field.name}
@@ -151,10 +154,10 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
                     )}
                   >
                     {field.type !== RenderLabelAfter &&
-                      (typeof field.label === 'string' ? (
-                        <FormLabel htmlFor={`${formId}-${field.name}`}>{field.label}</FormLabel>
+                      (typeof label === 'string' ? (
+                        <FormLabel htmlFor={`${formId}-${field.name}`}>{label}</FormLabel>
                       ) : (
-                        field.label
+                        label
                       ))}
                     <FormControl>
                       <RenderFormInput
@@ -165,10 +168,10 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
                       />
                     </FormControl>
                     {field.type === RenderLabelAfter &&
-                      (typeof field.label === 'string' ? (
-                        <FormLabel htmlFor={`${formId}-${field.name}`}>{field.label}</FormLabel>
+                      (typeof label === 'string' ? (
+                        <FormLabel htmlFor={`${formId}-${field.name}`}>{label}</FormLabel>
                       ) : (
-                        field.label
+                        label
                       ))}
                     {field.description !== undefined && (
                       <FormDescription>{field.description}</FormDescription>

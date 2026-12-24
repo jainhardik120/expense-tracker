@@ -1,7 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { type PaymentStatus } from '@/types';
 
-export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
   paid: 'Paid',
   upcoming: 'Upcoming',
   missed: 'Missed',

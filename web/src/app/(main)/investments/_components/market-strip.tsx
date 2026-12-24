@@ -24,8 +24,8 @@ import { api } from '@/server/react';
 import { type RouterOutput } from '@/server/routers';
 import { MS_PER_MINUTE } from '@/types';
 
-import { getSignedValueTone } from './investment-columns';
 import { MetalChartsDialog } from './metal-charts-dialog';
+import { getSignedValueTone } from './signed-value-tone';
 
 type MarketItem = RouterOutput['investments']['getMarketSnapshot']['items'][number];
 type ChartRange = '1d' | '1w' | '1m' | '6m' | '1y' | '3y' | '5y';
@@ -208,14 +208,12 @@ const MarketTile = ({ item }: { item: MarketItem }) => {
 };
 
 export const FundAnalysisLink = () => (
-  <div className="flex justify-end">
-    <Button asChild size="sm" variant="outline">
-      <Link href="/investments/mutual-funds">
-        Mutual fund analysis
-        <ArrowRight className="size-4" />
-      </Link>
-    </Button>
-  </div>
+  <Button asChild size="sm" variant="outline">
+    <Link href="/investments/mutual-funds">
+      Mutual fund analysis
+      <ArrowRight className="size-4" />
+    </Link>
+  </Button>
 );
 
 export const MarketStrip = () => {

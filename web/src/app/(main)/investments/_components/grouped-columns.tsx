@@ -3,10 +3,11 @@
 import { Info, Plus, SquarePen } from 'lucide-react';
 
 import { type RowMenuAction } from '@/components/data-table/row-context-menu';
+import { RowMenuButton } from '@/components/data-table/row-menu-button';
 import { type DialogControl } from '@/components/modal';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { formatCurrency, formatSignedCurrency, formatPercent, formatNumber } from '@/lib/format';
+import { formatCurrency, formatNumber } from '@/lib/format';
 import { toViewValue } from '@/lib/investment-selection';
 import {
   assetClassLabels,
@@ -21,7 +22,16 @@ import {
 import type { ColumnDef } from '@/lib/table';
 import { type RouterOutput } from '@/server/routers';
 
-import { getSignedValueTone } from './investment-columns';
+import {
+  DESKTOP_ONLY,
+  NAME_CELL,
+  PHONE_SHRINK,
+  PhoneProfit,
+  SignedCell,
+  TwoLines,
+  unitsLabel,
+  XirrCell,
+} from './investment-cells';
 import { AssetClassForm, CreateInvestmentForm } from './investment-forms';
 
 type GroupedInvestmentRow =
@@ -31,7 +41,6 @@ type FilterOption = { label: string; value: string; count: number };
 
 const USD_CURRENCY = 'USD';
 const INR_CURRENCY = 'INR';
-const UNITS_DECIMALS = 4;
 
 const GroupedFxPopover = ({ row }: { row: GroupedInvestmentRow }) => {
   if (row.displayCurrency !== USD_CURRENCY) {
@@ -78,14 +87,105 @@ const GroupedFxPopover = ({ row }: { row: GroupedInvestmentRow }) => {
   );
 };
 
-export const createGroupedColumns = (
-  instrumentOptions: FilterOption[],
-  statusOptions: FilterOption[],
-): ColumnDef<GroupedInvestmentRow>[] => [
+export const createGroupedColumns = ({
+  instrumentOptions,
+  statusOptions,
+  isSoldView,
+  refresh,
+}: {
+  instrumentOptions: FilterOption[];
+  statusOptions: FilterOption[];
+  isSoldView: boolean;
+  refresh: () => Promise<void>;
+}): ColumnDef<GroupedInvestmentRow>[] => [
+  {
+    accessorKey: 'name',
+    header: 'Instrument',
+    meta: { label: 'Instrument', className: NAME_CELL },
+    enableHiding: false,
+    cell: ({ row }) => (
+      <TwoLines
+        detail={[
+          investmentCategoryLabels[getInvestmentCategory(row.original.kind, row.original.isRsu)],
+          unitsLabel(row.original.units, row.original.kind),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        main={<span className="font-medium">{row.original.name}</span>}
+      />
+    ),
+  },
+  {
+    accessorKey: 'valuationAmount',
+    header: isSoldView ? 'Sold for' : 'Value',
+    cell: ({ row }) => {
+      const { valuationAmount, currentUnitPrice, displayCurrency, pnl, pnlPercentage } =
+        row.original;
+      return (
+        <>
+          <p>{formatCurrency(valuationAmount, displayCurrency)}</p>
+          {currentUnitPrice === null || row.original.units <= 0 ? null : (
+            <p className="text-muted-foreground text-xs max-md:hidden">
+              at {formatCurrency(currentUnitPrice, displayCurrency)}
+            </p>
+          )}
+          <PhoneProfit currency={displayCurrency} percentage={pnlPercentage} value={pnl} />
+        </>
+      );
+    },
+    meta: { align: 'right', label: 'Value', className: PHONE_SHRINK },
+  },
+  {
+    accessorKey: 'pnl',
+    header: isSoldView ? 'Earned' : 'P/L',
+    cell: ({ row }) => (
+      <SignedCell
+        currency={row.original.displayCurrency}
+        percentage={row.original.pnlPercentage}
+        value={row.original.pnl}
+      />
+    ),
+    meta: { align: 'right', label: 'P/L', className: DESKTOP_ONLY },
+  },
+  {
+    accessorKey: 'dayChange',
+    header: '1D Change',
+    cell: ({ row }) => (
+      <SignedCell
+        currency={row.original.displayCurrency}
+        percentage={row.original.dayChangePercentage}
+        value={isSoldView || row.original.openPositions === 0 ? null : row.original.dayChange}
+      />
+    ),
+    meta: { align: 'right', label: '1D Change', className: DESKTOP_ONLY },
+  },
+  {
+    accessorKey: 'investedAmount',
+    header: 'Invested',
+    cell: ({ row }) => (
+      <TwoLines
+        detail={
+          row.original.averageBuyPrice === null
+            ? null
+            : `avg ${formatCurrency(row.original.averageBuyPrice, row.original.displayCurrency)}`
+        }
+        main={formatCurrency(row.original.investedAmount, row.original.displayCurrency)}
+      />
+    ),
+    meta: { align: 'right', label: 'Invested', className: DESKTOP_ONLY },
+  },
+  {
+    accessorKey: 'xirr',
+    header: 'XIRR',
+    cell: ({ row }) => (
+      <XirrCell firstInvestedAt={row.original.firstInvestedAt} xirr={row.original.xirr} />
+    ),
+    meta: { align: 'right', label: 'XIRR', className: DESKTOP_ONLY },
+  },
   {
     id: 'category',
     accessorFn: (row) => getInvestmentCategory(row.kind, row.isRsu),
-    header: 'Type',
+    header: 'Category',
     cell: ({ row }) =>
       investmentCategoryLabels[getInvestmentCategory(row.original.kind, row.original.isRsu)],
     filterFn: (row, _columnId, filterValue: unknown) => {
@@ -95,7 +195,8 @@ export const createGroupedColumns = (
       return filterValue.includes(getInvestmentCategory(row.original.kind, row.original.isRsu));
     },
     meta: {
-      label: 'Investment Category',
+      label: 'Category',
+      className: DESKTOP_ONLY,
       variant: 'multiSelect',
       options: investmentCategoryValues.map((category) => ({
         label: investmentCategoryLabels[category],
@@ -105,125 +206,25 @@ export const createGroupedColumns = (
     enableColumnFilter: true,
   },
   {
-    accessorKey: 'name',
-    header: 'Instrument',
-    meta: { label: 'Instrument' },
-    cell: ({ row }) => (
-      <div>
-        <div className="font-medium">{row.original.name}</div>
-      </div>
-    ),
-  },
-  {
     id: 'assetClass',
     accessorFn: (row) => assetClassLabels[getAssetClass(row.kind, row.code, row.assetClass)],
     header: 'Asset class',
-    meta: { label: 'Asset class' },
+    meta: { className: DESKTOP_ONLY, label: 'Asset class' },
   },
   {
     id: 'positionCounts',
     accessorFn: (row) => row.openPositions,
     header: 'Open / Closed',
-    meta: { label: 'Open / Closed' },
+    meta: { className: DESKTOP_ONLY, label: 'Open / Closed' },
     cell: ({ row }) => `${row.original.openPositions} / ${row.original.closedPositions}`,
-  },
-  {
-    accessorKey: 'units',
-    header: 'Units Held',
-    cell: ({ row }) => (
-      <div className="text-right">{formatNumber(row.original.units, UNITS_DECIMALS)}</div>
-    ),
-    meta: { align: 'right', label: 'Units Held' },
-  },
-  {
-    accessorKey: 'averageBuyPrice',
-    header: 'Avg Buy Price',
-    cell: ({ row }) => (
-      <div className="text-right">
-        {row.original.averageBuyPrice === null
-          ? '-'
-          : formatCurrency(row.original.averageBuyPrice, row.original.displayCurrency)}
-      </div>
-    ),
-    meta: { align: 'right', label: 'Avg Buy Price' },
-  },
-  {
-    accessorKey: 'currentUnitPrice',
-    header: 'Current Unit Price',
-    cell: ({ row }) => (
-      <div className="text-right">
-        {row.original.currentUnitPrice === null
-          ? '-'
-          : formatCurrency(row.original.currentUnitPrice, row.original.displayCurrency)}
-      </div>
-    ),
-    meta: { align: 'right', label: 'Current Unit Price' },
-  },
-  {
-    accessorKey: 'investedAmount',
-    header: 'Invested',
-    cell: ({ row }) => (
-      <div className="text-right">
-        {formatCurrency(row.original.investedAmount, row.original.displayCurrency)}
-      </div>
-    ),
-    meta: { align: 'right', label: 'Invested' },
-  },
-  {
-    accessorKey: 'valuationAmount',
-    header: 'Current Value',
-    cell: ({ row }) => (
-      <div className="text-right">
-        {formatCurrency(row.original.valuationAmount, row.original.displayCurrency)}
-      </div>
-    ),
-    meta: { align: 'right', label: 'Current Value' },
   },
   {
     id: 'fxDetails',
     accessorFn: (row) => row.displayCurrency,
     enableSorting: false,
     header: 'INR Details',
-    meta: { label: 'INR Details' },
+    meta: { label: 'INR Details', className: DESKTOP_ONLY },
     cell: ({ row }) => <GroupedFxPopover row={row.original} />,
-  },
-  {
-    accessorKey: 'pnl',
-    header: 'P/L',
-    cell: ({ row }) => (
-      <div className={`text-right ${getSignedValueTone(row.original.pnl)}`}>
-        {formatSignedCurrency(row.original.pnl, row.original.displayCurrency)}
-        {row.original.pnlPercentage === null
-          ? ''
-          : ` (${formatPercent(row.original.pnlPercentage)})`}
-      </div>
-    ),
-    meta: { align: 'right', label: 'P/L' },
-  },
-  {
-    accessorKey: 'dayChange',
-    header: '1D Change',
-    cell: ({ row }) => (
-      <div className={`text-right ${getSignedValueTone(row.original.dayChange)}`}>
-        {formatSignedCurrency(row.original.dayChange, row.original.displayCurrency)}
-        {row.original.dayChangePercentage === null
-          ? ''
-          : ` (${formatPercent(row.original.dayChangePercentage)})`}
-      </div>
-    ),
-    meta: { align: 'right', label: '1D Change' },
-  },
-  {
-    accessorKey: 'xirr',
-    header: 'XIRR',
-    cell: ({ row }) => (
-      <div
-        className={`text-right ${row.original.xirr === null ? '' : getSignedValueTone(row.original.xirr)}`}
-      >
-        {row.original.xirr === null ? '-' : formatPercent(row.original.xirr)}
-      </div>
-    ),
-    meta: { align: 'right', label: 'XIRR' },
   },
   {
     id: 'instrument',
@@ -252,6 +253,15 @@ export const createGroupedColumns = (
     filterFn: () => true,
     meta: { label: 'Status', variant: 'multiSelect', options: statusOptions },
     enableColumnFilter: true,
+  },
+  {
+    id: 'actions',
+    header: '',
+    enableHiding: false,
+    meta: { className: PHONE_SHRINK },
+    cell: ({ row }) => (
+      <RowMenuButton actions={groupedRowActions(row.original, refresh)} label={row.original.name} />
+    ),
   },
 ];
 

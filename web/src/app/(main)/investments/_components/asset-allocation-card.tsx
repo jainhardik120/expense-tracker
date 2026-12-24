@@ -25,7 +25,8 @@ import {
   type ColouredGroup,
   type ColouredSlice,
 } from './asset-allocation-dialog';
-import { getSignedValueTone } from './investment-columns';
+import { getSignedValueTone } from './signed-value-tone';
+import { type TodayFigure } from './use-today-change';
 
 type AssetAllocation =
   RouterOutput['investments']['getInvestmentsInitialData']['dashboard']['assetAllocation'];
@@ -68,6 +69,8 @@ const RING_SIZES = {
   desktop: { hole: 15, kinds: 28, market: 40, outer: 52, gap: 12 },
   phone: { hole: 16, kinds: 30, market: 44, outer: 58, gap: 12 },
 };
+
+const CHART_LABELS: Partial<Record<string, string>> = { 'Fixed deposits': 'FDs' };
 
 const percentOfChart = (size: number) => `${String(size)}%`;
 
@@ -174,7 +177,7 @@ const OuterLabel = ({
         x={textX}
         y={position.y + LABEL_NAME_OFFSET}
       >
-        {slice.label}
+        {CHART_LABELS[slice.label] ?? slice.label}
       </text>
       <text
         className="fill-muted-foreground text-[10px] font-semibold tabular-nums"
@@ -191,9 +194,13 @@ const OuterLabel = ({
 export const AssetAllocationCard = ({
   allocation,
   categories,
+  leftOut,
+  today,
 }: {
   allocation: AssetAllocation;
   categories: CategoryFigures[];
+  leftOut: { label: string; value: number }[];
+  today: TodayFigure;
 }) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const rings = RING_SIZES[useIsMobile() ? 'phone' : 'desktop'];
@@ -226,8 +233,10 @@ export const AssetAllocationCard = ({
             categories={categories}
             description={holdingsNote}
             groups={groups}
+            leftOut={leftOut}
             open={detailsOpen}
             setOpen={setDetailsOpen}
+            today={today}
             trigger={
               <Button className="h-7 px-2 text-xs" size="sm" variant="outline">
                 <Table2 className="size-3.5" />

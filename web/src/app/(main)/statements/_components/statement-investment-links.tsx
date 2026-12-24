@@ -31,12 +31,7 @@ export const StatementInvestmentLinks = ({
     await utils.investments.payments.getForStatement.invalidate({ statementId });
     onChanged();
   };
-  const linkMutation = api.investments.payments.link.useMutation({
-    onSuccess: refresh,
-    onError: (error) => {
-      toast.error(error.message);
-    },
-  });
+  const linkMutation = api.investments.payments.link.useMutation({ onSuccess: refresh });
   const unlinkMutation = api.investments.payments.unlink.useMutation({
     onSuccess: refresh,
     onError: (error) => {
@@ -95,9 +90,9 @@ export const StatementInvestmentLinks = ({
             label={describe(candidate)}
             pending={linkMutation.isPending}
             suggested={suggestFor(candidate)}
-            onLink={(amount) => {
-              linkMutation.mutate({ investmentId: candidate.id, statementId, amount });
-            }}
+            onLink={(amount) =>
+              linkMutation.mutateAsync({ investmentId: candidate.id, statementId, amount })
+            }
           />
         ))}
       </div>

@@ -18,7 +18,7 @@ import type { OpenApiMeta } from 'trpc-to-openapi';
 const FAILED_QUERY_PREFIX = 'Failed query';
 const HIDDEN_ERROR_MESSAGE = 'Something went wrong on our side. Try again.';
 
-export const publicErrorMessage = (message: string, cause: unknown): string => {
+const publicErrorMessage = (message: string, cause: unknown): string => {
   if (cause instanceof ZodError) {
     return cause.issues.map((issue) => issue.message).join('. ');
   }

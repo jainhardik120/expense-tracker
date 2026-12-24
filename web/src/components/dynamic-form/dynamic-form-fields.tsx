@@ -32,7 +32,7 @@ type SelectOption = { label: string; value: string };
 
 export type FormField<T extends FieldValues = FieldValues> = {
   name: Path<T>;
-  label: string | ReactNode;
+  label: string | ReactNode | ((values: T) => string);
   type: keyof typeof RenderedFormFields;
   placeholder?: string;
   description?: string;
@@ -237,7 +237,7 @@ const RenderedSelectInput = <T extends FieldValues = FieldValues>(props: FieldPr
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
-          <SelectLabel>{props.formField.label}</SelectLabel>
+          <SelectLabel>{props.formField.label as ReactNode}</SelectLabel>
           {props.formField.options?.map((option) => (
             <SelectItem key={option.value} value={option.value}>
               {option.label}

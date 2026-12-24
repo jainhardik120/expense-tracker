@@ -34,6 +34,7 @@ import {
   buildLivePortfolio,
   buildSavedPortfolio,
   changeInvestment,
+  closeInvestmentLot,
   deleteInvestmentLot,
   getEpfoAccountLabel,
   getEpfoSummary,
@@ -66,7 +67,7 @@ import {
   indexKeys,
 } from '@/server/helpers/mutual-fund-analysis/market-split-loader';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
-import { amount, createInvestmentSchema, sellUnitsSchema } from '@/types';
+import { amount, closeInvestmentSchema, createInvestmentSchema, sellUnitsSchema } from '@/types';
 
 import { investmentPaymentsRouter } from './investment-payments';
 import { rsuRouter } from './rsu';
@@ -88,7 +89,7 @@ const optionalToNull = (value: string | undefined): string | null => {
   return value;
 };
 
-const optionalDateToNull = (value: Date | undefined): Date | null => {
+const optionalDateToNull = (value: Date | null | undefined): Date | null => {
   return value ?? null;
 };
 
@@ -101,7 +102,7 @@ const normalizeInvestmentInput = (input: z.infer<typeof createInvestmentSchema>)
     isRsu: normalizedKind === 'stocks' ? input.isRsu : false,
     investmentDate: input.investmentDate,
     investmentAmount: input.investmentAmount,
-    maturityDate: optionalDateToNull(input.maturityDate),
+    maturityDate: normalizedKind === 'fd' ? optionalDateToNull(input.maturityDate) : null,
     maturityAmount: optionalToNull(input.maturityAmount),
     units: optionalToNull(input.units),
     annualRate: optionalToNull(input.annualRate),
@@ -839,17 +840,10 @@ export const investmentsRouter = createTRPCRouter({
     .input(
       z.object({
         id: z.string(),
-        closedAmount: amount,
-        closedAt: z.date().optional(),
+        ...closeInvestmentSchema.shape,
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      return changeInvestment(ctx.db, ctx.user.id, input.id, {
-        isClosed: true,
-        closedAt: input.closedAt ?? new Date(),
-        amount: input.closedAmount,
-      });
-    }),
+    .mutation(({ ctx, input }) => closeInvestmentLot(ctx.db, ctx.user.id, input)),
 
   sellUnits: protectedProcedure
     .input(z.object({ id: z.string(), ...sellUnitsSchema.shape }))

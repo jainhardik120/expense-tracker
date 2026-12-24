@@ -5,9 +5,12 @@ import { Check } from 'lucide-react';
 import FullScreenDialog from '@/components/full-screen-dialog';
 import { type AllocationSlice } from '@/lib/asset-allocation';
 import { formatCurrency, formatPercent, formatSignedCurrency } from '@/lib/format';
+import { heldUnderAYear } from '@/lib/investment-holding';
 import { cn } from '@/lib/utils';
 
-import { getSignedValueTone } from './investment-columns';
+import { xirrText } from './investment-cells';
+import { getSignedValueTone } from './signed-value-tone';
+import { type TodayFigure } from './use-today-change';
 
 export type ColouredSlice = AllocationSlice & { fill: string };
 
@@ -18,6 +21,7 @@ export type CategoryFigures = {
   invested: number;
   dayChange: number;
   xirr: number | null;
+  firstInvestedAt: Date | null;
   openPositions: number;
   closedPositions: number;
   selected: boolean;
@@ -118,6 +122,13 @@ const SliceRow = ({ slice, share }: { slice: ColouredSlice; share: number }) => 
   </div>
 );
 
+const categoryReturn = ({ xirr, firstInvestedAt }: CategoryFigures) => {
+  if (heldUnderAYear(firstInvestedAt)) {
+    return ` · ${xirrText(xirr, firstInvestedAt)}`;
+  }
+  return xirr === null ? '' : ` · XIRR ${formatPercent(xirr)}`;
+};
+
 const CategoryStats = ({
   category,
   className,
@@ -127,7 +138,7 @@ const CategoryStats = ({
 }) => (
   <span className={cn(MUTED_SMALL, className)}>
     {category.openPositions} open · {category.closedPositions} closed
-    {category.xirr === null ? '' : ` · XIRR ${formatPercent(category.xirr)}`}
+    {categoryReturn(category)}
   </span>
 );
 
@@ -216,6 +227,8 @@ export const AssetAllocationDialog = ({
   groups,
   categories,
   description,
+  leftOut,
+  today,
   open,
   setOpen,
   trigger,
@@ -223,6 +236,8 @@ export const AssetAllocationDialog = ({
   groups: ColouredGroup[];
   categories: CategoryFigures[];
   description?: string;
+  leftOut: { label: string; value: number }[];
+  today: TodayFigure;
   open: boolean;
   setOpen: React.Dispatch<boolean>;
   trigger: React.ReactNode;
@@ -245,7 +260,7 @@ export const AssetAllocationDialog = ({
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 text-xs sm:gap-8 sm:text-sm">
         <div className="flex flex-col gap-3 sm:gap-4">
           <div className="grid grid-cols-4 gap-2 sm:gap-4">
-            <SummaryFigure label="Current value" value={wholeRupees(total.value)} />
+            <SummaryFigure label="Portfolio value" value={wholeRupees(total.value)} />
             <SummaryFigure label="Invested" value={wholeRupees(total.invested)} />
             <SummaryFigure
               detail={percentOf(pnl, total.invested)}
@@ -254,12 +269,19 @@ export const AssetAllocationDialog = ({
               value={signedRupees(pnl)}
             />
             <SummaryFigure
-              detail={percentOf(total.dayChange, total.value - total.dayChange)}
-              label="Today"
-              tone={getSignedValueTone(Math.round(total.dayChange))}
-              value={signedRupees(total.dayChange)}
+              detail={percentOf(today.value, total.value - total.dayChange)}
+              label={today.label}
+              tone={getSignedValueTone(Math.round(today.value))}
+              value={signedRupees(today.value)}
             />
           </div>
+          {leftOut.length === 0 ? null : (
+            <p className={MUTED_SMALL}>
+              Not included above:{' '}
+              {leftOut.map((item) => `${item.label} ${wholeRupees(item.value)}`).join(', ')}, and
+              any unvested RSUs.
+            </p>
+          )}
           <div className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full">
             {groups.map((group) => (
               <span
@@ -274,7 +296,10 @@ export const AssetAllocationDialog = ({
         <div className="grid grid-cols-1 gap-x-12 gap-y-6 sm:gap-y-10 lg:grid-cols-2">
           <div className="flex flex-col gap-6 sm:gap-10">
             <section className={SECTION_GRID}>
-              <ColumnHeads note="Shares of your whole portfolio" title="Asset classes" />
+              <ColumnHeads
+                note={`Shares of the ${wholeRupees(total.value)} portfolio value`}
+                title="Asset classes"
+              />
               <div className={cn(SUBGRID, 'divide-y')}>
                 {groups.map((group) => (
                   <SliceRow key={group.key} share={group.share} slice={group} />
@@ -298,8 +323,9 @@ export const AssetAllocationDialog = ({
           ))}
         </div>
         <p className={MUTED_SMALL}>
-          Estimated changes, such as funds still waiting on their NAV, are not included in this
-          breakdown.
+          {today.funds?.estimate === null || today.funds === null
+            ? '1D figures use the last price of each investment.'
+            : `The 1D column uses each fund’s last NAV, from ${today.funds.navLabel}. Only the figure at the top includes the estimate for funds.`}
         </p>
       </div>
     </FullScreenDialog>

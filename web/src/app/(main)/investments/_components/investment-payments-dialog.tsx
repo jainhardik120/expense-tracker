@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Link2, Unlink } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ZonedDate } from '@/components/zoned-date';
 import { DATE_FORMAT, formatCurrency, formatPercent } from '@/lib/format';
+import { errorMessage } from '@/lib/utils';
 import { api } from '@/server/react';
 import { PERCENTAGE_DIVISOR } from '@/types';
 
@@ -34,10 +35,27 @@ const LinkCandidate = ({
   label: React.ReactNode;
   detail: React.ReactNode;
   suggested: number;
-  onLink: (amount: string) => void;
+  onLink: (amount: string) => Promise<unknown>;
   pending: boolean;
 }) => {
   const [value, setValue] = useState(suggested.toFixed(2));
+  const linking = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const link = async () => {
+    if (linking.current) {
+      return;
+    }
+    linking.current = true;
+    setBusy(true);
+    try {
+      await onLink(value);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      linking.current = false;
+      setBusy(false);
+    }
+  };
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center">
       <div className="min-w-0 flex-1">
@@ -46,6 +64,7 @@ const LinkCandidate = ({
       </div>
       <div className="flex items-center gap-2">
         <Input
+          aria-label="Amount to link"
           className="w-28 tabular-nums"
           inputMode="decimal"
           value={value}
@@ -54,15 +73,15 @@ const LinkCandidate = ({
           }}
         />
         <Button
-          disabled={pending}
+          disabled={pending || busy}
           size="sm"
           variant="outline"
           onClick={() => {
-            onLink(value);
+            void link();
           }}
         >
           <Link2 />
-          Link
+          {busy ? 'Linking…' : 'Link'}
         </Button>
       </div>
     </div>
@@ -90,18 +109,8 @@ const PaymentsContent = ({
     ]);
     onChanged();
   };
-  const linkMutation = api.investments.payments.link.useMutation({
-    onSuccess: refresh,
-    onError: (error) => {
-      toast.error(error.message);
-    },
-  });
-  const unlinkMutation = api.investments.payments.unlink.useMutation({
-    onSuccess: refresh,
-    onError: (error) => {
-      toast.error(error.message);
-    },
-  });
+  const linkMutation = api.investments.payments.link.useMutation({ onSuccess: refresh });
+  const unlinkMutation = api.investments.payments.unlink.useMutation({ onSuccess: refresh });
 
   if (isLoading || data === undefined) {
     return (
@@ -213,7 +222,8 @@ const PaymentsContent = ({
         </div>
         {paymentCandidates.length === 0 ? (
           <div className="text-muted-foreground rounded-lg border border-dashed p-4 text-center text-sm">
-            No unlinked investment payments around this date.
+            Nothing to link around this date. Only outside transactions in the Investment category
+            with a minus amount appear here, so record the payment that way in Statements.
           </div>
         ) : (
           <div className="max-h-72 space-y-2 overflow-y-auto">
@@ -235,9 +245,9 @@ const PaymentsContent = ({
                   candidate.remaining,
                   stillToPay > 0 ? stillToPay : candidate.remaining,
                 )}
-                onLink={(amount) => {
-                  linkMutation.mutate({ investmentId, statementId: candidate.id, amount });
-                }}
+                onLink={(amount) =>
+                  linkMutation.mutateAsync({ investmentId, statementId: candidate.id, amount })
+                }
               />
             ))}
           </div>
@@ -276,7 +286,8 @@ const PaymentsContent = ({
           ))}
           {proceedsCandidates.length === 0 && proceeds.length === 0 ? (
             <div className="text-muted-foreground rounded-lg border border-dashed p-4 text-center text-sm">
-              No incoming investment money around the close date.
+              Nothing to link around the close date. Only outside transactions in the Investment
+              category with a plus amount appear here.
             </div>
           ) : null}
           {proceedsCandidates.length === 0 ? null : (
@@ -299,9 +310,9 @@ const PaymentsContent = ({
                     candidate.remaining,
                     stillToReceive > 0 ? stillToReceive : candidate.remaining,
                   )}
-                  onLink={(amount) => {
-                    linkMutation.mutate({ investmentId, statementId: candidate.id, amount });
-                  }}
+                  onLink={(amount) =>
+                    linkMutation.mutateAsync({ investmentId, statementId: candidate.id, amount })
+                  }
                 />
               ))}
             </div>

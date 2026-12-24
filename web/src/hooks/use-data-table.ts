@@ -4,7 +4,6 @@ import * as React from 'react';
 
 import {
   type ColumnFiltersState,
-  type ColumnVisibilityState,
   type PaginationState,
   type RowData,
   type RowSelectionState,
@@ -22,6 +21,7 @@ import {
   type SingleParser,
 } from 'nuqs';
 
+import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { useDebouncedCallback } from '@/hooks/use-debounced-callback';
 import { writePageSizeCookie } from '@/lib/page-size';
 import { getSortingStateParser } from '@/lib/parsers';
@@ -55,6 +55,7 @@ interface UseDataTableProps<TData extends RowData>
   shallow?: boolean;
   startTransition?: React.TransitionStartFunction;
   persistPageSizeKey?: string;
+  persistColumnsKey?: string;
 }
 
 export const useDataTable = <TData extends RowData>(props: UseDataTableProps<TData>) => {
@@ -71,6 +72,7 @@ export const useDataTable = <TData extends RowData>(props: UseDataTableProps<TDa
     startTransition,
     manualFiltering = true,
     persistPageSizeKey,
+    persistColumnsKey,
     ...tableProps
   } = props;
 
@@ -90,8 +92,9 @@ export const useDataTable = <TData extends RowData>(props: UseDataTableProps<TDa
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>(
     initialState?.rowSelection ?? {},
   );
-  const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>(
-    initialState?.columnVisibility ?? {},
+  const [columnVisibility, setColumnVisibility] = useColumnVisibility(
+    initialState?.columnVisibility,
+    persistColumnsKey,
   );
 
   const [page, setPage] = useQueryState(

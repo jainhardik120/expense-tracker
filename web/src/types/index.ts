@@ -1,3 +1,4 @@
+import { endOfDay } from 'date-fns';
 import {
   parseAsArrayOf,
   parseAsInteger,
@@ -161,6 +162,9 @@ export const selfTransferFormSchema = createSelfTransferSchema.refine(
   { path: ['toAccountId'], message: SAME_ACCOUNT_MESSAGE },
 );
 
+const ABOVE_ZERO_MESSAGE = 'Enter a number above 0';
+const FUTURE_DATE_MESSAGE = 'The investment date cannot be in the future';
+
 export const createInvestmentSchema = z
   .object({
     investmentKind: z.enum(investmentKindValues),
@@ -169,7 +173,7 @@ export const createInvestmentSchema = z
     isRsu: z.boolean().default(false),
     investmentDate: z.date(),
     investmentAmount: amount,
-    maturityDate: z.date().optional(),
+    maturityDate: z.date().nullish(),
     maturityAmount: optionalAmount.optional(),
     units: optionalAmount.optional(),
     annualRate: optionalAmount.optional(),
@@ -180,14 +184,31 @@ export const createInvestmentSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['instrumentCode'],
-          message: 'Instrument code is required for stocks, mutual funds, crypto, and commodities',
+          message: 'Search and choose one from the list',
         });
       }
-      if (value.units === undefined || value.units === '') {
+      const units = Number(value.units ?? '');
+      if (Number.isNaN(units) || units <= 0) {
+        ctx.addIssue({ code: 'custom', path: ['units'], message: ABOVE_ZERO_MESSAGE });
+      }
+    }
+    if (value.investmentDate.getTime() > Date.now() + MS_PER_DAY) {
+      ctx.addIssue({ code: 'custom', path: ['investmentDate'], message: FUTURE_DATE_MESSAGE });
+    }
+    if (value.investmentKind === 'fd') {
+      if (value.maturityDate instanceof Date && value.maturityDate <= value.investmentDate) {
         ctx.addIssue({
           code: 'custom',
-          path: ['units'],
-          message: 'Units are required for stocks, mutual funds, crypto, and commodities',
+          path: ['maturityDate'],
+          message: 'The maturity date must be after the investment date',
+        });
+      }
+      const maturityAmount = value.maturityAmount ?? '';
+      if (maturityAmount !== '' && Number(maturityAmount) < Number(value.investmentAmount)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['maturityAmount'],
+          message: 'The maturity amount cannot be below the amount invested',
         });
       }
     }
@@ -207,14 +228,33 @@ export const createInvestmentSchema = z
     }
   });
 
-const positiveAmount = amount.refine((value) => Number(value) > 0, {
-  message: 'Enter a number above 0',
+export const investmentFormSchema = createInvestmentSchema.superRefine((value, ctx) => {
+  if (value.investmentDate > endOfDay(new Date())) {
+    ctx.addIssue({ code: 'custom', path: ['investmentDate'], message: FUTURE_DATE_MESSAGE });
+  }
 });
+
+const positiveAmount = amount.refine((value) => Number(value) > 0, {
+  message: ABOVE_ZERO_MESSAGE,
+});
+
+const saleCurrencyValues = ['INR', 'USD'] as const;
+
+export type SaleCurrency = (typeof saleCurrencyValues)[number];
+
+const saleCurrency = z.enum(saleCurrencyValues).default('INR');
 
 export const sellUnitsSchema = z.object({
   units: positiveAmount,
   soldAt: z.date(),
   amount: positiveAmount,
+  currency: saleCurrency,
+});
+
+export const closeInvestmentSchema = z.object({
+  closedAt: z.date(),
+  closedAmount: amount.refine((value) => Number(value) >= 0, { message: 'Enter 0 or more' }),
+  currency: saleCurrency,
 });
 
 export const createCreditCardAccountSchema = z.object({

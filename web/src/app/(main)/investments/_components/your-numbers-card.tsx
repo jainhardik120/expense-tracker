@@ -1,29 +1,33 @@
 'use client';
 
+import { type ReactNode } from 'react';
+
+import { Info } from 'lucide-react';
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useZonedFormat } from '@/hooks/use-zoned-format';
-import { formatCurrency, formatPercent } from '@/lib/format';
-import { estimateFundsToday } from '@/lib/fund-estimate';
+import { formatCurrency, formatPercent, formatSignedCurrency } from '@/lib/format';
+import { heldUnderAYear } from '@/lib/investment-holding';
 import { cn } from '@/lib/utils';
 import { isIndianMarketOpen } from '@/server/helpers/investment/market-hours';
-import { api } from '@/server/react';
 import { type RouterOutput } from '@/server/routers';
-import { MS_PER_MINUTE } from '@/types';
 
-import { getSignedValueTone } from './investment-columns';
+import { xirrText } from './investment-cells';
+import { getSignedValueTone } from './signed-value-tone';
+import { type TodayFigure } from './use-today-change';
 
 type DashboardData = RouterOutput['investments']['getInvestmentsInitialData']['dashboard'];
 
-const MUTUAL_FUNDS = 'mutual_funds';
-const DAY_FORMAT = 'd MMM';
 const DAY_KEY_FORMAT = 'yyyy-MM-dd';
 
-const separateHoldingLabels: Record<DashboardData['separateHoldings'][number]['key'], string> = {
+export const separateHoldingLabels: Record<
+  DashboardData['separateHoldings'][number]['key'],
+  string
+> = {
   epfo: 'EPFO',
   us_stocks: 'US stocks',
 };
-
-const formatSignedCurrency = (value: number) => `${value > 0 ? '+' : ''}${formatCurrency(value)}`;
 
 const LiveStatus = ({ asOf, isLive }: { asOf: Date | null; isLive: boolean }) => {
   const zoned = useZonedFormat();
@@ -52,59 +56,93 @@ const NumberRow = ({
   label,
   value,
   tone,
-  note,
   inline,
 }: {
-  label: string;
+  label: ReactNode;
   value: string;
   tone?: string;
-  note?: string;
   inline?: { text: string; tone: string };
 }) => (
   <div className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
     <span className="text-muted-foreground text-sm">{label}</span>
-    <span className="text-right">
+    <span className="text-right whitespace-nowrap">
       {inline === undefined ? null : (
         <span className={cn('mr-2 text-xs tabular-nums', inline.tone)}>{inline.text}</span>
       )}
       <span className={cn('font-semibold tabular-nums', tone)}>{value}</span>
-      {note === undefined ? null : (
-        <span className="text-muted-foreground block text-xs">{note}</span>
-      )}
     </span>
   </div>
 );
+
+const TodayRow = ({ today }: { today: TodayFigure }) => {
+  const parts =
+    today.funds === null
+      ? []
+      : [
+          { label: 'Stocks and others', value: today.others },
+          ...(today.funds.estimate === null
+            ? []
+            : [{ label: 'Funds, estimated', value: today.funds.estimate }]),
+          {
+            label:
+              today.funds.estimate === null
+                ? 'Funds'
+                : `Not counted: funds at their ${today.funds.navLabel} NAV`,
+            value: today.funds.atNav,
+          },
+        ];
+  return (
+    <NumberRow
+      label={
+        parts.length === 0 ? (
+          today.label
+        ) : (
+          <Popover>
+            <PopoverTrigger className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
+              {today.label}
+              <Info aria-hidden className="size-3.5" />
+              <span className="sr-only">Show how it is made up</span>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-72 space-y-2 text-sm">
+              {parts.map((part) => (
+                <div key={part.label} className="flex items-baseline justify-between gap-3">
+                  <span className="text-muted-foreground">{part.label}</span>
+                  <span
+                    className={cn('whitespace-nowrap tabular-nums', getSignedValueTone(part.value))}
+                  >
+                    {formatSignedCurrency(part.value)}
+                  </span>
+                </div>
+              ))}
+            </PopoverContent>
+          </Popover>
+        )
+      }
+      tone={getSignedValueTone(today.value)}
+      value={formatSignedCurrency(today.value)}
+    />
+  );
+};
 
 export const YourNumbersCard = ({
   asOf,
   isLive,
   dashboard,
   totalCharges,
+  today,
 }: {
   asOf: Date | null;
   isLive: boolean;
   dashboard: DashboardData;
   totalCharges: number;
+  today: TodayFigure;
 }) => {
-  const zoned = useZonedFormat();
-  const { data: todayEstimate } = api.mutualFundAnalysis.getTodayEstimate.useQuery(undefined, {
-    refetchInterval: MS_PER_MINUTE,
-  });
-  const fundsCategory = dashboard.categoryBreakdown.find((item) => item.category === MUTUAL_FUNDS);
-  const fundsToday =
-    todayEstimate === undefined
-      ? undefined
-      : estimateFundsToday(dashboard.instrumentBreakdown, todayEstimate.percents);
-  const navDay = zoned(todayEstimate?.navDate ?? null, DAY_FORMAT);
-  const oldestNavDay = zoned(todayEstimate?.oldestNavDate ?? null, DAY_FORMAT);
-  const navSpan = oldestNavDay === navDay ? navDay : `${oldestNavDay} to ${navDay}`;
-  const navLabel =
-    todayEstimate?.navDate === null || todayEstimate === undefined ? 'last NAV' : `${navSpan} NAV`;
-  const estimateDate = todayEstimate?.estimateDate ?? null;
-  const estimateDay =
-    zoned(estimateDate, DAY_KEY_FORMAT) === zoned(new Date(), DAY_KEY_FORMAT)
-      ? 'today'
-      : zoned(estimateDate, DAY_FORMAT);
+  const { summary } = dashboard;
+  const separate = dashboard.separateHoldings.filter((holding) => holding.openPositions > 0);
+  const everything = separate.reduce(
+    (total, holding) => total + holding.valuationAmount,
+    summary.valuationAmount,
+  );
   return (
     <Card className="md:col-span-2 xl:col-span-1">
       <CardHeader>
@@ -112,72 +150,61 @@ export const YourNumbersCard = ({
         <LiveStatus asOf={asOf} isLive={isLive} />
       </CardHeader>
       <CardContent className="divide-y">
+        {separate.length === 0 ? null : (
+          <NumberRow label="Everything you own" value={formatCurrency(everything)} />
+        )}
+        {separate.map((holding) => (
+          <NumberRow
+            key={holding.key}
+            inline={{
+              text: `1D ${formatSignedCurrency(holding.dayChange)}`,
+              tone: getSignedValueTone(holding.dayChange),
+            }}
+            label={separateHoldingLabels[holding.key]}
+            value={formatCurrency(holding.valuationAmount)}
+          />
+        ))}
+        <NumberRow label="Portfolio value" value={formatCurrency(summary.valuationAmount)} />
         <NumberRow
-          label="Total invested"
-          note={totalCharges > 0 ? `+ ${formatCurrency(totalCharges)} charges` : undefined}
-          value={formatCurrency(dashboard.summary.investedAmount)}
+          inline={
+            totalCharges > 0
+              ? {
+                  text: `+ ${formatCurrency(totalCharges)} charges`,
+                  tone: 'text-muted-foreground',
+                }
+              : undefined
+          }
+          label="Invested"
+          value={formatCurrency(summary.investedAmount)}
         />
         <NumberRow
-          label="Current value"
-          value={formatCurrency(dashboard.summary.valuationAmount)}
-        />
-        <NumberRow
+          inline={
+            summary.pnlPercentage === null
+              ? undefined
+              : {
+                  text: formatPercent(summary.pnlPercentage),
+                  tone: getSignedValueTone(summary.pnl),
+                }
+          }
           label="Unrealised P/L"
-          tone={getSignedValueTone(dashboard.summary.pnl)}
-          value={formatCurrency(dashboard.summary.pnl)}
+          tone={getSignedValueTone(summary.pnl)}
+          value={formatCurrency(summary.pnl)}
         />
+        <TodayRow today={today} />
         <NumberRow
           label="Realised P/L"
-          tone={getSignedValueTone(dashboard.summary.realizedPnl)}
-          value={formatCurrency(dashboard.summary.realizedPnl)}
+          tone={getSignedValueTone(summary.realizedPnl)}
+          value={formatCurrency(summary.realizedPnl)}
         />
-        {fundsCategory === undefined ? (
-          <NumberRow
-            label="1D change"
-            tone={getSignedValueTone(dashboard.summary.dayChange)}
-            value={formatCurrency(dashboard.summary.dayChange)}
-          />
-        ) : (
-          <>
-            <NumberRow
-              label="1D, stocks and others"
-              tone={getSignedValueTone(dashboard.summary.dayChange - fundsCategory.dayChange)}
-              value={formatCurrency(dashboard.summary.dayChange - fundsCategory.dayChange)}
-            />
-            <NumberRow
-              label={`1D, funds at ${navLabel}`}
-              tone={getSignedValueTone(fundsCategory.dayChange)}
-              value={formatCurrency(fundsCategory.dayChange)}
-            />
-            {fundsToday === null || fundsToday === undefined ? null : (
-              <NumberRow
-                label={`Funds ${estimateDay}, est.`}
-                tone={getSignedValueTone(fundsToday)}
-                value={formatCurrency(fundsToday)}
-              />
-            )}
-          </>
-        )}
         <NumberRow
           label="XIRR"
           tone={
-            dashboard.summary.xirr === null ? undefined : getSignedValueTone(dashboard.summary.xirr)
+            summary.xirr === null || heldUnderAYear(summary.firstInvestedAt)
+              ? 'text-muted-foreground'
+              : getSignedValueTone(summary.xirr)
           }
-          value={dashboard.summary.xirr === null ? '-' : formatPercent(dashboard.summary.xirr)}
+          value={xirrText(summary.xirr, summary.firstInvestedAt)}
         />
-        {dashboard.separateHoldings
-          .filter((holding) => holding.openPositions > 0)
-          .map((holding) => (
-            <NumberRow
-              key={holding.key}
-              inline={{
-                text: `1D ${formatSignedCurrency(holding.dayChange)}`,
-                tone: getSignedValueTone(holding.dayChange),
-              }}
-              label={separateHoldingLabels[holding.key]}
-              value={formatCurrency(holding.valuationAmount)}
-            />
-          ))}
       </CardContent>
     </Card>
   );

@@ -15,7 +15,7 @@ import { SESSION_GAP_MS } from '@/server/helpers/investment/metal-estimates';
 import { api } from '@/server/react';
 import { MS_PER_HOUR, MS_PER_MINUTE } from '@/types';
 
-import { getSignedValueTone } from './investment-columns';
+import { getSignedValueTone } from './signed-value-tone';
 
 type Point = { time: number; price: number };
 

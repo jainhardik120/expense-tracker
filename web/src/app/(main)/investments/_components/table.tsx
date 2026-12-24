@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -10,6 +10,7 @@ import { DataTable } from '@/components/data-table/data-table';
 import { DataTableToolbar } from '@/components/data-table/data-table-toolbar';
 import { useDataTable } from '@/hooks/use-data-table';
 import { useZonedFormat } from '@/hooks/use-zoned-format';
+import { toSoldHolding } from '@/lib/investment-holding';
 import {
   lastStockPriceTime,
   matchesSelection,
@@ -26,13 +27,12 @@ import { api } from '@/server/react';
 import { type RouterOutput } from '@/server/routers';
 import { investmentParser, MS_PER_MINUTE } from '@/types';
 
-import { EpfoCard } from './epfo-card';
 import { createGroupedColumns, groupedRowActions } from './grouped-columns';
 import { createInvestmentColumns, investmentRowActions } from './investment-columns';
 import { CreateInvestmentForm } from './investment-forms';
+import { InvestmentPaymentsDialog } from './investment-payments-dialog';
+import { CategoryCards, InvestmentsHeader, PriceSources, SoldToggle } from './investments-header';
 import { InvestmentsOverview } from './investments-overview';
-import { FundAnalysisLink, MarketStrip } from './market-strip';
-import { RsuCard } from './rsu-card';
 
 type InvestmentsPageData = RouterOutput['investments']['getInvestmentsInitialData'];
 
@@ -43,13 +43,8 @@ const selectionParsers = {
   page: investmentParser.page,
   perPage: investmentParser.perPage,
 };
-const priceSources = [
-  'Stocks: Groww for India, Yahoo Finance for US',
-  'Mutual funds: Groww',
-  'Commodities: Groww and Hindustan Times',
-  'Indices: Groww',
-  'USD/INR: Yahoo Finance',
-];
+
+const CLOSED = 'closed';
 
 const getTotalCharges = (positions: InvestmentsPageData['positions']) =>
   positions.reduce(
@@ -107,13 +102,34 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
       { label: 'Closed', value: 'closed', count: closed },
     ];
   }, [positions]);
-  const columns = useMemo(
-    () => createInvestmentColumns(zoned, { categoryOptions, instrumentOptions, statusOptions }),
-    [zoned, categoryOptions, instrumentOptions, statusOptions],
+  const [payments, setPayments] = useState<{ id: string; title: string } | null>(null);
+  const rowActions = useCallback(
+    (row: InvestmentsPageData['positions'][number]) =>
+      investmentRowActions(row, {
+        zoned,
+        refresh: () => {
+          void refresh();
+        },
+        onLinkPayment: (id, title) => {
+          setPayments({ id, title });
+        },
+      }),
+    [zoned, refresh],
   );
+  const columns = useMemo(
+    () =>
+      createInvestmentColumns(
+        zoned,
+        { categoryOptions, instrumentOptions, statusOptions },
+        rowActions,
+      ),
+    [zoned, categoryOptions, instrumentOptions, statusOptions, rowActions],
+  );
+  const isSoldView = selection.status.length === 1 && selection.status[0] === CLOSED;
+  const showsSold = selection.status.includes(CLOSED);
   const groupedColumns = useMemo(
-    () => createGroupedColumns(instrumentOptions, statusOptions),
-    [instrumentOptions, statusOptions],
+    () => createGroupedColumns({ instrumentOptions, statusOptions, isSoldView, refresh }),
+    [instrumentOptions, statusOptions, isSoldView, refresh],
   );
   const matchingPositions = useMemo(
     () =>
@@ -127,16 +143,15 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
       ),
     [positions, selection],
   );
-  const visibleInstruments = useMemo(
-    () =>
-      dashboard.instrumentBreakdown.filter((row) =>
-        matchesStatus(
-          { hasOpen: row.openPositions > 0, hasClosed: row.closedPositions > 0 },
-          selection,
-        ),
+  const visibleInstruments = useMemo(() => {
+    const visible = dashboard.instrumentBreakdown.filter((row) =>
+      matchesStatus(
+        { hasOpen: row.openPositions > 0, hasClosed: row.closedPositions > 0 },
+        selection,
       ),
-    [dashboard.instrumentBreakdown, selection],
-  );
+    );
+    return isSoldView ? visible.map((row) => toSoldHolding(row, positions)) : visible;
+  }, [dashboard.instrumentBreakdown, selection, isSoldView, positions]);
   const pageStart = Math.max(selection.page - 1, 0) * selection.perPage;
   const pagePositions = useMemo(
     () => matchingPositions.slice(pageStart, pageStart + selection.perPage),
@@ -151,13 +166,13 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
       columnVisibility: {
         category: false,
         instrument: false,
-        normalizedKind: false,
         paidAmount: false,
         charges: false,
         rsu: false,
         fxDetails: false,
       },
     },
+    persistColumnsKey: 'investments',
   });
   const { table: groupedTable } = useDataTable({
     data: visibleInstruments,
@@ -166,6 +181,7 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
     manualFiltering: false,
     initialState: {
       columnVisibility: {
+        category: false,
         instrument: false,
         assetClass: false,
         positionCounts: false,
@@ -173,6 +189,7 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
         fxDetails: false,
       },
     },
+    persistColumnsKey: 'investment-holdings',
   });
   const selectedCategories = new Set<InvestmentCategoryValue>(
     selection.category.filter((category): category is InvestmentCategoryValue =>
@@ -198,8 +215,11 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
 
   return (
     <div className="grid grid-cols-1 gap-4">
-      <FundAnalysisLink />
-      <MarketStrip />
+      <InvestmentsHeader
+        onOpenVesting={() => {
+          select({ category: ['rsu'], instrument: [] });
+        }}
+      />
       <InvestmentsOverview
         asOf={asOf}
         dashboard={dashboard}
@@ -211,25 +231,8 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
         onCategoryToggle={toggleCategory}
         onSelect={select}
       />
-      {selectedCategories.has('epfo') ? <EpfoCard refresh={refresh} /> : null}
-      <RsuCard refresh={refresh} show={selectedCategories.has('rsu')} />
-      <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 px-1 text-xs">
-        <span>Prices: {getPriceStatus(liveQuery.isError, isLive)}</span>
-        {priceSources.map((source) => (
-          <span key={source}>{source}</span>
-        ))}
-        <span>
-          Crypto market data provided by{' '}
-          <a
-            className="underline underline-offset-2"
-            href="https://www.coingecko.com/"
-            rel="noreferrer"
-            target="_blank"
-          >
-            CoinGecko
-          </a>
-        </span>
-      </div>
+      <CategoryCards refresh={refresh} selected={selectedCategories} />
+      <PriceSources status={getPriceStatus(liveQuery.isError, isLive)} />
       <DataTable
         enablePagination={false}
         getItemValue={(item) =>
@@ -246,19 +249,34 @@ const Table = ({ data, filters }: { data: InvestmentsPageData; filters: Timeline
       >
         <DataTableToolbar table={groupedTable} />
       </DataTable>
-      <DataTable
-        getItemValue={(item) => item.id}
-        rowMenu={(row) =>
-          investmentRowActions(row, () => {
-            void refresh();
-          })
-        }
-        table={table}
-      >
+      <DataTable getItemValue={(item) => item.id} rowMenu={rowActions} table={table}>
         <DataTableToolbar table={table}>
+          <SoldToggle
+            shown={showsSold}
+            onToggle={() => {
+              void setSelection({ status: showsSold ? null : ['open', CLOSED], page: null });
+            }}
+          />
           <CreateInvestmentForm refresh={refresh} />
         </DataTableToolbar>
       </DataTable>
+      {payments === null ? null : (
+        <InvestmentPaymentsDialog
+          dialog={{
+            open: true,
+            onOpenChange: (open) => {
+              if (!open) {
+                setPayments(null);
+              }
+            },
+          }}
+          investmentId={payments.id}
+          title={payments.title}
+          onChanged={() => {
+            void refresh();
+          }}
+        />
+      )}
     </div>
   );
 };

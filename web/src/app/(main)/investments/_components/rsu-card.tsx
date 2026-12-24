@@ -8,8 +8,8 @@ import { PackageCheck, SquarePen, Trash2, Undo2 } from 'lucide-react';
 import { z } from 'zod';
 
 import { DataTable } from '@/components/data-table/data-table';
-import { RowActions, RowActionTrigger } from '@/components/data-table/row-actions';
 import { type RowMenuAction } from '@/components/data-table/row-context-menu';
+import { RowMenuButton } from '@/components/data-table/row-menu-button';
 import DeleteConfirmationDialog from '@/components/delete-confirmation-dialog';
 import { type FormField } from '@/components/dynamic-form/dynamic-form-fields';
 import { type DialogControl } from '@/components/modal';
@@ -80,6 +80,12 @@ const releaseFields: FormField<z.input<typeof releaseSchema>>[] = [
   { name: 'unitsWithheld', label: 'Shares withheld for tax', type: 'number', min: 0, step: 0.001 },
 ];
 
+const releaseSchemaFor = (vest: Vest) =>
+  releaseSchema.refine((values) => Number(values.unitsWithheld) <= vest.units, {
+    path: ['unitsWithheld'],
+    message: `Only ${unitsLabel(vest.units)} vested`,
+  });
+
 const ReleaseDialog = ({ vest, refresh, dialog, trigger }: VestDialogProps) => {
   const mutation = api.investments.rsu.release.useMutation();
   return (
@@ -96,7 +102,7 @@ const ReleaseDialog = ({ vest, refresh, dialog, trigger }: VestDialogProps) => {
       modalDescription={`${unitsLabel(vest.units)} vested on ${formatVestDate(vest.vestDate)}. The shares left after tax become a regular holding.`}
       mutation={mutation}
       refresh={refresh}
-      schema={releaseSchema}
+      schema={releaseSchemaFor(vest)}
       successToast={(result) => `${unitsLabel(result.unitsReleased)} added to your holdings`}
       titleText="Record RSU release"
     />
@@ -119,7 +125,7 @@ const EditReleaseDialog = ({ vest, refresh, dialog, trigger }: VestDialogProps) 
       modalDescription={`${unitsLabel(vest.units)} vested on ${formatVestDate(vest.vestDate)}. The holding from this release is updated to match.`}
       mutation={mutation}
       refresh={refresh}
-      schema={releaseSchema}
+      schema={releaseSchemaFor(vest)}
       successToast={() => 'Release updated'}
       titleText="Edit RSU release"
     />
@@ -240,6 +246,47 @@ const vestValueUsd = (vest: VestRow) => {
 const optional = (value: number | null, render: (value: number) => string) =>
   value === null ? <span className="text-muted-foreground">-</span> : render(value);
 
+const vestRowActions = (vest: Vest, refresh: Refresh): RowMenuAction[] => {
+  if (vest.isReleased) {
+    return [
+      {
+        key: 'edit',
+        label: 'Edit release',
+        icon: SquarePen,
+        dialog: (control) => <EditReleaseDialog dialog={control} refresh={refresh} vest={vest} />,
+      },
+      {
+        key: 'undo',
+        label: 'Undo release',
+        icon: Undo2,
+        dialog: (control) => <UndoReleaseDialog dialog={control} refresh={refresh} vest={vest} />,
+      },
+    ];
+  }
+  const release: RowMenuAction = {
+    key: 'release',
+    label: 'Record release',
+    icon: PackageCheck,
+    dialog: (control) => <ReleaseDialog dialog={control} refresh={refresh} vest={vest} />,
+  };
+  return [
+    ...(vest.isDue ? [release] : []),
+    {
+      key: 'edit',
+      label: 'Edit vest',
+      icon: SquarePen,
+      dialog: (control) => <EditVestDialog dialog={control} refresh={refresh} vest={vest} />,
+    },
+    {
+      key: 'remove',
+      label: 'Remove vest',
+      icon: Trash2,
+      destructive: true,
+      dialog: (control) => <RemoveVestDialog dialog={control} refresh={refresh} vest={vest} />,
+    },
+  ];
+};
+
 const VestActions = ({ vest, refresh }: { vest: Vest; refresh: Refresh }) => (
   <div className="flex items-center justify-end gap-1">
     {vest.isDue ? (
@@ -249,34 +296,10 @@ const VestActions = ({ vest, refresh }: { vest: Vest; refresh: Refresh }) => (
         vest={vest}
       />
     ) : null}
-    <RowActions collapse="always">
-      {vest.isReleased ? (
-        <EditReleaseDialog
-          refresh={refresh}
-          trigger={<RowActionTrigger icon={SquarePen} label="Edit release" />}
-          vest={vest}
-        />
-      ) : (
-        <EditVestDialog
-          refresh={refresh}
-          trigger={<RowActionTrigger icon={SquarePen} label="Edit vest" />}
-          vest={vest}
-        />
-      )}
-      {vest.isReleased ? (
-        <UndoReleaseDialog
-          refresh={refresh}
-          trigger={<RowActionTrigger icon={Undo2} label="Undo release" />}
-          vest={vest}
-        />
-      ) : (
-        <RemoveVestDialog
-          refresh={refresh}
-          trigger={<RowActionTrigger destructive icon={Trash2} label="Remove vest" />}
-          vest={vest}
-        />
-      )}
-    </RowActions>
+    <RowMenuButton
+      actions={vestRowActions(vest, refresh)}
+      label={`the ${formatVestDate(vest.vestDate)} vest`}
+    />
   </div>
 );
 
@@ -381,47 +404,6 @@ const createVestColumns = (refresh: Refresh): ColumnDef<VestRow>[] => [
   },
 ];
 
-const vestRowActions = (vest: Vest, refresh: Refresh): RowMenuAction[] => {
-  if (vest.isReleased) {
-    return [
-      {
-        key: 'edit',
-        label: 'Edit release',
-        icon: SquarePen,
-        dialog: (control) => <EditReleaseDialog dialog={control} refresh={refresh} vest={vest} />,
-      },
-      {
-        key: 'undo',
-        label: 'Undo release',
-        icon: Undo2,
-        dialog: (control) => <UndoReleaseDialog dialog={control} refresh={refresh} vest={vest} />,
-      },
-    ];
-  }
-  const release: RowMenuAction = {
-    key: 'release',
-    label: 'Record release',
-    icon: PackageCheck,
-    dialog: (control) => <ReleaseDialog dialog={control} refresh={refresh} vest={vest} />,
-  };
-  return [
-    ...(vest.isDue ? [release] : []),
-    {
-      key: 'edit',
-      label: 'Edit vest',
-      icon: SquarePen,
-      dialog: (control) => <EditVestDialog dialog={control} refresh={refresh} vest={vest} />,
-    },
-    {
-      key: 'remove',
-      label: 'Remove vest',
-      icon: Trash2,
-      destructive: true,
-      dialog: (control) => <RemoveVestDialog dialog={control} refresh={refresh} vest={vest} />,
-    },
-  ];
-};
-
 const grantSummary = (grant: Grant) => {
   const parts = [
     `${unitsLabel(grant.totalUnits)} granted`,
@@ -496,5 +478,23 @@ export const RsuCard = ({ show, refresh }: { show: boolean; refresh: Refresh }) 
         <GrantCard key={grant.id} grant={grant} refresh={refresh} />
       ))}
     </>
+  );
+};
+
+export const NextVestLink = ({ onOpen }: { onOpen: () => void }) => {
+  const { data } = api.investments.rsu.getSummary.useQuery();
+  const upcoming = (data?.grants ?? [])
+    .flatMap((grant) =>
+      grant.vests
+        .filter((vest) => !vest.isReleased)
+        .map((vest) => ({ code: grant.instrumentCode, vest })),
+    )
+    .toSorted((left, right) => left.vest.vestDate.getTime() - right.vest.vestDate.getTime())
+    .at(0);
+  return upcoming === undefined ? null : (
+    <Button size="sm" variant="outline" onClick={onOpen}>
+      {upcoming.vest.isDue ? 'Vest to record' : 'Next vest'}: {formatUnits(upcoming.vest.units)}{' '}
+      {upcoming.code} on {formatVestDate(upcoming.vest.vestDate)}
+    </Button>
   );
 };

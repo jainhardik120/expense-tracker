@@ -27,7 +27,7 @@ import {
   signedPercent,
   signedRupees,
   toneFor,
-  versusCategoryTone,
+  versusCategory,
 } from './today';
 
 const LIVE_REFRESH_MS = 60_000;
@@ -369,19 +369,19 @@ const ReturnsLine = ({ fund }: { fund: Fund }) => {
   }
   return (
     <div className="grid grid-cols-4 gap-1 text-xs">
-      <span className="text-muted-foreground">Returns</span>
+      <span className="text-muted-foreground flex flex-col">
+        <span>Returns</span>
+        <span>Fund</span>
+        <span>Vs category</span>
+      </span>
       {RETURN_PERIODS.map((period) => {
         const own = stats.fund[period] ?? null;
         const category = stats.category[period] ?? null;
         return (
           <span key={period} className="flex flex-col items-end tabular-nums">
             <span className="text-muted-foreground uppercase">{period}</span>
-            <span className={versusCategoryTone(own, category)}>
-              {own === null ? '—' : percent(own)}
-            </span>
-            <span className="text-muted-foreground">
-              {category === null ? '' : `cat ${percent(category)}`}
-            </span>
+            <span>{own === null ? '—' : percent(own)}</span>
+            <span className="text-muted-foreground">{versusCategory(own, category)}</span>
           </span>
         );
       })}

@@ -22,6 +22,19 @@ type MutationProps<Output, MutationInput, MutationResult> =
       mapInput: (values: NoInfer<Output>) => MutationInput;
     };
 
+type ToastWithAction = {
+  message: string;
+  action: { label: string; onClick: () => void };
+};
+
+const showToast = (content: string | ToastWithAction) => {
+  if (typeof content === 'string') {
+    toast(content);
+  } else {
+    toast(content.message, { action: content.action });
+  }
+};
+
 type Props<
   Input extends FieldValues,
   Output extends FieldValues,
@@ -33,7 +46,7 @@ type Props<
     dialog?: DialogControl;
     titleText?: string;
     refresh?: (values: MutationResult) => Promise<void> | void;
-    successToast: (mutationResult: MutationResult) => string;
+    successToast: (mutationResult: MutationResult) => string | ToastWithAction;
     customDescription?: React.ReactNode;
     modalDescription?: React.ReactNode;
     modalClassName?: string;
@@ -60,7 +73,7 @@ const MutationForm = <T extends FieldValues, U extends FieldValues, MutationInpu
       return;
     }
     setSaved(true);
-    toast(props.successToast(result));
+    showToast(props.successToast(result));
     props.close();
     try {
       await props.refresh?.(result);

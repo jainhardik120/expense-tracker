@@ -5,6 +5,7 @@ export { buildInstrumentChart, buildLivePortfolio, buildSavedPortfolio } from '.
 export {
   assertNotSoldLot,
   changeInvestment,
+  closeInvestmentLot,
   deleteInvestmentLot,
   sellInvestmentUnits,
 } from './sell';

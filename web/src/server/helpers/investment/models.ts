@@ -44,6 +44,7 @@ export type DashboardInstrumentBreakdown = DashboardInstrumentOption & {
   currentUnitPrice: number | null;
   pnlPercentage: number | null;
   xirr: number | null;
+  firstInvestedAt: Date | null;
   realizedPnl: number;
   investedAmountInr: number;
   valuationAmountInr: number;
@@ -73,6 +74,7 @@ export type InvestmentsSummaryView = {
     dayChange: number;
     dayChangePercentage: number | null;
     xirr: number | null;
+    firstInvestedAt: Date | null;
     openPositions: number;
     closedPositions: number;
     totalPositions: number;
@@ -87,6 +89,7 @@ export type InvestmentsSummaryView = {
     dayChange: number;
     dayChangePercentage: number | null;
     xirr: number | null;
+    firstInvestedAt: Date | null;
     openPositions: number;
     closedPositions: number;
     totalPositions: number;
@@ -101,6 +104,7 @@ export type InvestmentsSummaryView = {
     dayChange: number;
     dayChangePercentage: number | null;
     xirr: number | null;
+    firstInvestedAt: Date | null;
     openPositions: number;
     closedPositions: number;
     totalPositions: number;
@@ -115,6 +119,7 @@ export type InvestmentsSummaryView = {
     dayChange: number;
     dayChangePercentage: number | null;
     xirr: number | null;
+    firstInvestedAt: Date | null;
     openPositions: number;
     closedPositions: number;
     totalPositions: number;

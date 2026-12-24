@@ -12,21 +12,17 @@ import {
 } from 'lucide-react';
 
 import { type RowMenuAction } from '@/components/data-table/row-context-menu';
+import { RowMenuButton } from '@/components/data-table/row-menu-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { type ZonedFormat } from '@/hooks/use-zoned-format';
-import {
-  formatCurrency,
-  formatSignedCurrency,
-  DATE_FORMAT,
-  formatPercent,
-  formatNumber,
-} from '@/lib/format';
+import { formatCurrency, DATE_FORMAT, formatPercent, formatNumber } from '@/lib/format';
 import { toViewValue } from '@/lib/investment-selection';
 import {
   FX_RATE_DECIMALS,
   getInvestmentCategory,
+  investmentCategoryLabels,
   investmentKindLabels,
   isUnitBasedInvestment,
   normalizeStockMarket,
@@ -36,13 +32,21 @@ import { type RouterOutput } from '@/server/routers';
 import { PERCENTAGE_DIVISOR } from '@/types';
 
 import {
-  CloseInvestmentForm,
+  DESKTOP_ONLY,
+  NAME_CELL,
+  PHONE_SHRINK,
+  PhoneProfit,
+  SignedCell,
+  TwoLines,
+  unitsLabel,
+} from './investment-cells';
+import {
   CreateInvestmentForm,
   DeleteInvestmentDialog,
-  SellUnitsForm,
   UpdateInvestmentForm,
 } from './investment-forms';
 import { InvestmentPaymentsDialog } from './investment-payments-dialog';
+import { CloseInvestmentForm, type SaleTarget, SellUnitsForm } from './sale-forms';
 
 type InvestmentRow = RouterOutput['investments']['getInvestmentsInitialData']['positions'][number];
 
@@ -54,13 +58,6 @@ const getBuyPrice = (row: InvestmentRow) => {
 const USD_CURRENCY = 'USD';
 const INR_CURRENCY = 'INR';
 const CHARGES_PERCENT_DECIMALS = 3;
-
-export const getSignedValueTone = (value: number | null): string => {
-  if (value === null || value === 0) {
-    return 'text-muted-foreground';
-  }
-  return value > 0 ? 'text-green-600' : 'text-red-600';
-};
 
 const CurrencyDetailsPopover = ({ row }: { row: InvestmentRow }) => {
   if (row.displayCurrency !== USD_CURRENCY) {
@@ -107,6 +104,45 @@ const CurrencyDetailsPopover = ({ row }: { row: InvestmentRow }) => {
   );
 };
 
+const lotName = (row: InvestmentRow) =>
+  row.instrumentName ?? row.instrumentCode ?? investmentKindLabels[row.normalizedKind];
+
+const lotUnits = (row: InvestmentRow) => unitsLabel(Number(row.units ?? 0), row.normalizedKind);
+
+const lotDetail = (row: InvestmentRow, zoned: ZonedFormat) => {
+  const units = lotUnits(row);
+  return (
+    <>
+      <span className="md:hidden">
+        {zoned(row.investmentDate, DATE_FORMAT.date)}
+        {units === null ? '' : ' · '}
+      </span>
+      {units}
+    </>
+  );
+};
+
+const saleTarget = (row: InvestmentRow, zoned: ZonedFormat): SaleTarget => ({
+  id: row.id,
+  name: lotName(row),
+  boughtOn: zoned(row.investmentDate, DATE_FORMAT.date),
+  boughtAt: row.investmentDate,
+  position: {
+    units: Number(row.units ?? 0),
+    invested: row.investedAmountDisplay,
+    currentValue: row.valuationAmountDisplay,
+    currency: row.displayCurrency,
+    fxRateToInr: row.currentFxRateToInr ?? row.liveFxRateToInr,
+  },
+});
+
+const describeLot = (row: InvestmentRow, zoned: ZonedFormat) => {
+  const units = lotUnits(row);
+  const amount = formatCurrency(row.investedAmountDisplay, row.displayCurrency);
+  const size = units === null ? amount : `${units} for ${amount}`;
+  return `${lotName(row)}, ${size}, bought ${zoned(row.investmentDate, DATE_FORMAT.date)}`;
+};
+
 type FilterOption = { label: string; value: string; count: number };
 
 export const createInvestmentColumns = (
@@ -116,12 +152,22 @@ export const createInvestmentColumns = (
     instrumentOptions: FilterOption[];
     statusOptions: FilterOption[];
   },
+  rowActions: (row: InvestmentRow) => RowMenuAction[],
 ): ColumnDef<InvestmentRow>[] => [
   {
     id: 'category',
     accessorFn: (row) => getInvestmentCategory(row.normalizedKind, row.isRsuPosition),
     header: 'Category',
-    meta: { label: 'Category', variant: 'multiSelect', options: filters.categoryOptions },
+    cell: ({ row }) =>
+      investmentCategoryLabels[
+        getInvestmentCategory(row.original.normalizedKind, row.original.isRsuPosition)
+      ],
+    meta: {
+      label: 'Category',
+      className: DESKTOP_ONLY,
+      variant: 'multiSelect',
+      options: filters.categoryOptions,
+    },
     enableColumnFilter: true,
   },
   {
@@ -134,54 +180,123 @@ export const createInvestmentColumns = (
         row.isRsuPosition,
       ),
     header: 'Investment',
+    enableHiding: false,
     meta: { label: 'Investment', variant: 'multiSelect', options: filters.instrumentOptions },
     enableColumnFilter: true,
-  },
-  {
-    accessorKey: 'investmentDate',
-    header: 'Investment Date',
-    meta: { label: 'Investment Date' },
-    cell: ({ row }) => zoned(row.original.investmentDate, DATE_FORMAT.date),
-  },
-  {
-    accessorKey: 'normalizedKind',
-    header: 'Type',
-    meta: { label: 'Type' },
-    cell: ({ row }) => investmentKindLabels[row.original.normalizedKind],
   },
   {
     id: 'instrumentCode',
     accessorFn: (row) => row.instrumentName ?? row.instrumentCode ?? '-',
     header: 'Instrument',
-    meta: { label: 'Instrument' },
+    meta: { label: 'Instrument', className: NAME_CELL },
     cell: ({ row }) => {
       const name = row.original.instrumentName ?? row.original.instrumentCode ?? '-';
       const salaryPeriod = row.original.epfoSchedule?.salaryPeriodStart ?? null;
       const isRsuRelease = (row.original.rsuVestId ?? null) !== null;
       return (
         <div>
-          <p>{name}</p>
+          <p className="truncate font-medium">{name}</p>
+          <p className="text-muted-foreground truncate text-xs">{lotDetail(row.original, zoned)}</p>
           {salaryPeriod === null ? null : (
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground truncate text-xs">
               {formatInTimeZone(salaryPeriod, 'UTC', DATE_FORMAT.month)} salary
             </p>
           )}
           {isRsuRelease ? (
-            <p className="text-muted-foreground text-xs">RSU release, edit from RSU vesting</p>
+            <p className="text-muted-foreground truncate text-xs">
+              RSU release, edit from RSU vesting
+            </p>
           ) : null}
           {row.original.soldFromId === null ? null : (
-            <p className="text-muted-foreground text-xs">Part sale</p>
+            <p className="text-muted-foreground truncate text-xs">Part sale</p>
           )}
         </div>
       );
     },
   },
   {
+    accessorKey: 'investmentDate',
+    header: 'Bought',
+    meta: { label: 'Bought', className: DESKTOP_ONLY },
+    cell: ({ row }) => zoned(row.original.investmentDate, DATE_FORMAT.date),
+  },
+  {
+    accessorKey: 'valuationAmount',
+    header: 'Value',
+    cell: ({ row }) => {
+      const {
+        valuationAmountDisplay,
+        liveUnitPriceDisplay,
+        displayCurrency,
+        pnlDisplay,
+        pnlPercentage,
+      } = row.original;
+      return (
+        <>
+          <p>
+            {valuationAmountDisplay === null
+              ? '-'
+              : formatCurrency(valuationAmountDisplay, displayCurrency)}
+          </p>
+          {liveUnitPriceDisplay === null ? null : (
+            <p className="text-muted-foreground text-xs max-md:hidden">
+              at {formatCurrency(liveUnitPriceDisplay, displayCurrency)}
+            </p>
+          )}
+          <PhoneProfit currency={displayCurrency} percentage={pnlPercentage} value={pnlDisplay} />
+        </>
+      );
+    },
+    meta: { align: 'right', label: 'Value', className: PHONE_SHRINK },
+  },
+  {
+    accessorKey: 'pnl',
+    header: 'P/L',
+    cell: ({ row }) => (
+      <SignedCell
+        currency={row.original.displayCurrency}
+        percentage={row.original.pnlPercentage}
+        value={row.original.pnlDisplay}
+      />
+    ),
+    meta: { align: 'right', label: 'P/L', className: DESKTOP_ONLY },
+  },
+  {
+    accessorKey: 'dayChange',
+    header: '1D Change',
+    cell: ({ row }) => (
+      <SignedCell
+        currency={row.original.displayCurrency}
+        percentage={row.original.dayChangePercentage}
+        value={row.original.isClosedPosition ? null : row.original.dayChangeDisplay}
+      />
+    ),
+    meta: { align: 'right', label: '1D Change', className: DESKTOP_ONLY },
+  },
+  {
+    accessorKey: 'investmentAmount',
+    header: 'Invested',
+    cell: ({ row }) => {
+      const buyPrice = getBuyPrice(row.original);
+      return (
+        <TwoLines
+          detail={
+            buyPrice === null
+              ? null
+              : `at ${formatCurrency(buyPrice, row.original.displayCurrency)}`
+          }
+          main={formatCurrency(row.original.investedAmountDisplay, row.original.displayCurrency)}
+        />
+      );
+    },
+    meta: { align: 'right', label: 'Invested', className: DESKTOP_ONLY },
+  },
+  {
     id: 'rsu',
     accessorFn: (row) => row.isRsuPosition,
     enableSorting: false,
     header: 'Tag',
-    meta: { label: 'Tag' },
+    meta: { label: 'Tag', className: DESKTOP_ONLY },
     cell: ({ row }) => {
       if (row.original.isRsuPosition) {
         return <Badge variant="secondary">RSU</Badge>;
@@ -193,45 +308,11 @@ export const createInvestmentColumns = (
     },
   },
   {
-    accessorKey: 'units',
-    header: 'Units',
-    cell: ({ row }) => row.original.units ?? '-',
-    meta: { align: 'right', label: 'Units' },
-  },
-  {
-    id: 'averageBuyPrice',
-    accessorFn: getBuyPrice,
-    header: 'Avg Buy Price',
-    cell: ({ row }) => {
-      const buyPrice = getBuyPrice(row.original);
-      return buyPrice === null ? '-' : formatCurrency(buyPrice, row.original.displayCurrency);
-    },
-    meta: { align: 'right', label: 'Avg Buy Price' },
-  },
-  {
-    accessorKey: 'liveUnitPrice',
-    header: 'Current Unit Price',
-    cell: ({ row }) => {
-      if (row.original.liveUnitPriceDisplay === null) {
-        return '-';
-      }
-      return formatCurrency(row.original.liveUnitPriceDisplay, row.original.displayCurrency);
-    },
-    meta: { align: 'right', label: 'Current Unit Price' },
-  },
-  {
-    accessorKey: 'investmentAmount',
-    header: 'Invested',
-    cell: ({ row }) =>
-      formatCurrency(row.original.investedAmountDisplay, row.original.displayCurrency),
-    meta: { align: 'right', label: 'Invested' },
-  },
-  {
     accessorKey: 'paidAmount',
     header: 'Paid',
     cell: ({ row }) =>
       row.original.paidAmount === null ? '-' : formatCurrency(row.original.paidAmount),
-    meta: { align: 'right', label: 'Paid' },
+    meta: { align: 'right', className: DESKTOP_ONLY, label: 'Paid' },
   },
   {
     accessorKey: 'charges',
@@ -250,67 +331,26 @@ export const createInvestmentColumns = (
         </span>
       );
     },
-    meta: { align: 'right', label: 'Charges' },
-  },
-  {
-    accessorKey: 'valuationAmount',
-    header: 'Current Value',
-    cell: ({ row }) =>
-      row.original.valuationAmountDisplay === null
-        ? '-'
-        : formatCurrency(row.original.valuationAmountDisplay, row.original.displayCurrency),
-    meta: { align: 'right', label: 'Current Value' },
+    meta: { align: 'right', className: DESKTOP_ONLY, label: 'Charges' },
   },
   {
     id: 'fxDetails',
     accessorFn: (row) => row.displayCurrency,
     enableSorting: false,
     header: 'INR Details',
-    meta: { label: 'INR Details' },
+    meta: { label: 'INR Details', className: DESKTOP_ONLY },
     cell: ({ row }) => <CurrencyDetailsPopover row={row.original} />,
-  },
-  {
-    accessorKey: 'pnl',
-    header: 'P/L',
-    cell: ({ row }) => {
-      const pnlValue = row.original.pnlDisplay;
-      const pnlPercent = row.original.pnlPercentage;
-      if (pnlValue === null) {
-        return <span>-</span>;
-      }
-      const tone = getSignedValueTone(pnlValue);
-      const percentage = pnlPercent === null ? '' : ` (${formatPercent(pnlPercent)})`;
-      return (
-        <span className={tone}>
-          {`${formatSignedCurrency(pnlValue, row.original.displayCurrency)}${percentage}`}
-        </span>
-      );
-    },
-    meta: { align: 'right', label: 'P/L' },
-  },
-  {
-    accessorKey: 'dayChange',
-    header: '1D Change',
-    cell: ({ row }) => {
-      const dayChangeValue = row.original.dayChangeDisplay;
-      const dayChangePercent = row.original.dayChangePercentage;
-      if (dayChangeValue === null) {
-        return <span>-</span>;
-      }
-      const percentage = dayChangePercent === null ? '' : ` (${formatPercent(dayChangePercent)})`;
-      return (
-        <span className={getSignedValueTone(dayChangeValue)}>
-          {`${formatSignedCurrency(dayChangeValue, row.original.displayCurrency)}${percentage}`}
-        </span>
-      );
-    },
-    meta: { align: 'right', label: '1D Change' },
   },
   {
     id: 'status',
     accessorFn: (row) => (row.isClosedPosition ? 'closed' : 'open'),
     header: 'Status',
-    meta: { label: 'Status', variant: 'multiSelect', options: filters.statusOptions },
+    meta: {
+      label: 'Status',
+      className: DESKTOP_ONLY,
+      variant: 'multiSelect',
+      options: filters.statusOptions,
+    },
     enableColumnFilter: true,
     cell: ({ row }) => (
       <Badge variant={row.original.isClosedPosition ? 'secondary' : 'success'}>
@@ -318,9 +358,35 @@ export const createInvestmentColumns = (
       </Badge>
     ),
   },
+  {
+    id: 'actions',
+    header: '',
+    enableHiding: false,
+    meta: { className: PHONE_SHRINK },
+    cell: ({ row }) => (
+      <RowMenuButton actions={rowActions(row.original)} label={lotName(row.original)} />
+    ),
+  },
 ];
 
-export const investmentRowActions = (row: InvestmentRow, refresh: () => void): RowMenuAction[] => {
+const investmentPaymentsTitle = (row: InvestmentRow) => `Payments · ${lotName(row)}`;
+
+export const investmentRowActions = (
+  row: InvestmentRow,
+  {
+    zoned,
+    refresh,
+    onLinkPayment,
+  }: {
+    zoned: ZonedFormat;
+    refresh: () => void;
+    onLinkPayment: (investmentId: string, title: string) => void;
+  },
+): RowMenuAction[] => {
+  const target = saleTarget(row, zoned);
+  const linkPayment = (investmentId: string) => {
+    onLinkPayment(investmentId, investmentPaymentsTitle(row));
+  };
   const isRsuRelease = (row.rsuVestId ?? null) !== null;
   const edit: RowMenuAction = {
     key: 'edit',
@@ -340,7 +406,12 @@ export const investmentRowActions = (row: InvestmentRow, refresh: () => void): R
     label: 'Close position',
     icon: CircleOff,
     dialog: (dialog) => (
-      <CloseInvestmentForm dialog={dialog} investmentId={row.id} refresh={refresh} />
+      <CloseInvestmentForm
+        dialog={dialog}
+        refresh={refresh}
+        target={target}
+        onLinkPayment={linkPayment}
+      />
     ),
   };
   const isSoldLot = row.soldFromId !== null;
@@ -356,9 +427,9 @@ export const investmentRowActions = (row: InvestmentRow, refresh: () => void): R
     dialog: (dialog) => (
       <SellUnitsForm
         dialog={dialog}
-        investmentId={row.id}
         refresh={refresh}
-        unitsHeld={Number(row.units)}
+        target={target}
+        onLinkPayment={linkPayment}
       />
     ),
   };
@@ -368,7 +439,12 @@ export const investmentRowActions = (row: InvestmentRow, refresh: () => void): R
     icon: Trash,
     destructive: true,
     dialog: (dialog) => (
-      <DeleteInvestmentDialog dialog={dialog} investmentId={row.id} refresh={refresh} />
+      <DeleteInvestmentDialog
+        dialog={dialog}
+        investmentId={row.id}
+        item={describeLot(row, zoned)}
+        refresh={refresh}
+      />
     ),
   };
   return [
@@ -397,7 +473,7 @@ export const investmentRowActions = (row: InvestmentRow, refresh: () => void): R
         <InvestmentPaymentsDialog
           dialog={dialog}
           investmentId={row.id}
-          title={`Payments · ${row.instrumentName ?? row.instrumentCode ?? investmentKindLabels[row.normalizedKind]}`}
+          title={investmentPaymentsTitle(row)}
           onChanged={refresh}
         />
       ),

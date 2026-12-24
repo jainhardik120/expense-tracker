@@ -23,7 +23,7 @@ import {
   parseOptionalNumber,
   type SeparateHoldingKey,
 } from './utils';
-import { computeXirr, investmentCashFlows, type CashFlow } from './xirr';
+import { computeXirr, firstFlowDate, investmentCashFlows, type CashFlow } from './xirr';
 
 import type {
   AssetAllocationEntry,
@@ -95,6 +95,7 @@ const summarizeBreakdown = (summary: BreakdownAggregate) => ({
     summary.dayChange,
   ),
   xirr: computeXirr(summary.flows),
+  firstInvestedAt: firstFlowDate(summary.flows),
   openPositions: summary.openPositions,
   closedPositions: summary.closedPositions,
   totalPositions: summary.totalPositions,
@@ -292,6 +293,7 @@ const buildInstrumentBreakdown = (
           aggregate.dayChangeDisplay,
         ),
         xirr: computeXirr(aggregate.flows),
+        firstInvestedAt: firstFlowDate(aggregate.flows),
         realizedPnl: aggregate.realizedPnl,
         investedAmountInr: aggregate.investedAmount,
         valuationAmountInr: aggregate.valuationAmount,
@@ -416,6 +418,7 @@ export const summarizeInvestments = (
         totalDayChange,
       ),
       xirr: computeXirr(portfolioFlows),
+      firstInvestedAt: firstFlowDate(portfolioFlows),
       openPositions,
       closedPositions,
       totalPositions: openPositions + closedPositions,

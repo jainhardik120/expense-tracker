@@ -44,11 +44,15 @@ export const signedPercent = (value: number, decimals = 2) =>
 export const signedRupees = (value: number) =>
   Math.round(Math.abs(value)) === 0 ? rupees(0) : `${signFor(value)}${rupees(Math.abs(value))}`;
 
-export const versusCategoryTone = (own: number | null, category: number | null) => {
+export const versusCategory = (own: number | null, category: number | null) => {
   if (own === null || category === null) {
     return '';
   }
-  return own >= category ? 'text-green-600' : 'text-red-600';
+  const gap = (own - category).toFixed(1);
+  if (Number(gap) === 0) {
+    return 'level';
+  }
+  return own > category ? `${gap} above` : `${gap.replace('-', '')} below`;
 };
 
 export const buildToday = (analysis: Analysis, live: LiveData): Today => {

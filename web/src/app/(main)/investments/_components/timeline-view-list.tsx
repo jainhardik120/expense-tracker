@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { type RouterOutput } from '@/server/routers';
 
 import { getExcludedPortfolioTag } from './display';
-import { getSignedValueTone } from './investment-columns';
+import { getSignedValueTone } from './signed-value-tone';
 
 type DashboardData = RouterOutput['investments']['getInvestmentsInitialData']['dashboard'];
 

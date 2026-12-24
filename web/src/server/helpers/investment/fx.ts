@@ -1,6 +1,8 @@
+import { TRPCError } from '@trpc/server';
+
 import { instrumentedFunction } from '@/lib/instrumentation';
 import type { InvestmentKindValue, StockMarketValue } from '@/lib/investments';
-import { MS_PER_SECOND } from '@/types';
+import { MS_PER_SECOND, type SaleCurrency } from '@/types';
 
 import { fetchYahooChartQuote } from './providers/commodity-market-data';
 import {
@@ -122,3 +124,26 @@ export const getUsdInrHistory = instrumentedFunction(
     return points;
   },
 );
+
+const RATE_LOOKBACK_DAYS = 10;
+
+export const saleValueInInr = async (value: string, currency: SaleCurrency, soldAt: Date) => {
+  if (currency === INR_CURRENCY) {
+    return value;
+  }
+  const [history, rate] = await Promise.all([
+    getUsdInrHistory({
+      startDate: new Date(soldAt.getTime() - RATE_LOOKBACK_DAYS * DAY_IN_MS),
+      endDate: soldAt,
+    }),
+    getUsdInrRate(),
+  ]);
+  const fxRate = getFxRateToInrFromHistory(soldAt, history, rate);
+  if (fxRate === null) {
+    throw new TRPCError({
+      code: 'BAD_GATEWAY',
+      message: 'The dollar rate is not available right now. Enter the value in rupees instead',
+    });
+  }
+  return (Number(value) * fxRate).toFixed(2);
+};

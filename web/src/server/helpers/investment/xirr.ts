@@ -56,6 +56,9 @@ export const computeXirr = (flows: CashFlow[]): number | null => {
   return toPercentage((low + high) / 2);
 };
 
+export const firstFlowDate = (flows: CashFlow[]): Date | null =>
+  flows.length === 0 ? null : new Date(Math.min(...flows.map((flow) => flow.date.getTime())));
+
 export const investmentCashFlows = (investment: EnrichedInvestment, asOf: Date): CashFlow[] => {
   const invested = investment.investedAmountInr;
   const valuation = investment.valuationAmount ?? invested;

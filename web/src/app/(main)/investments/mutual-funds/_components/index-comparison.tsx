@@ -44,15 +44,19 @@ const ComparisonRow = ({
   const difference = value - indexValue;
   return (
     <TableRow className={cn(strong && 'font-medium')}>
-      <TableCell className="max-w-48 truncate">{label}</TableCell>
-      <TableCell className={NUMBER_CELL}>{rupees(value)}</TableCell>
-      <TableCell className={NUMBER_CELL}>{rupees(indexValue)}</TableCell>
+      <TableCell className="w-full max-w-0 truncate" title={label}>
+        {label}
+      </TableCell>
+      <TableCell className={NUMBER_CELL}>
+        <p>{rupees(value)}</p>
+        <p className="text-muted-foreground text-xs">{rupees(indexValue)}</p>
+      </TableCell>
       <TableCell className={cn(NUMBER_CELL, toneFor(Math.round(difference)))}>
         {signedRupees(difference)}
       </TableCell>
       <TableCell className={NUMBER_CELL}>
-        {xirrLabel(xirr)}
-        <span className="text-muted-foreground"> / {xirrLabel(indexXirr)}</span>
+        <p>{xirrLabel(xirr)}</p>
+        <p className="text-muted-foreground text-xs">{xirrLabel(indexXirr)}</p>
       </TableCell>
     </TableRow>
   );
@@ -100,15 +104,17 @@ export const IndexComparison = ({
           percent: 'How far ahead of the index, in %',
         }}
       />
+      <p className="text-muted-foreground text-xs">
+        Each cell shows your fund first, and the index below it.
+      </p>
       <div className="overflow-x-auto rounded-md border">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Fund</TableHead>
-              <TableHead className="text-right">Your value</TableHead>
-              <TableHead className="text-right">In the index</TableHead>
+              <TableHead className="text-right">Value</TableHead>
               <TableHead className="text-right">Difference</TableHead>
-              <TableHead className="text-right">XIRR (you / index)</TableHead>
+              <TableHead className="text-right">XIRR</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

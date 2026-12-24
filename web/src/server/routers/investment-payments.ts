@@ -3,7 +3,8 @@ import { addDays, differenceInCalendarDays, subDays } from 'date-fns';
 import { and, asc, eq, gt, gte, inArray, lt, lte, or, sql, count } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { rounded, totalOf } from '@/db/expressions';
+import { atomic } from '@/db/atomic';
+import { totalOf } from '@/db/expressions';
 import {
   bankAccount,
   investmentPayments,
@@ -506,32 +507,47 @@ export const investmentPaymentsRouter = createTRPCRouter({
     .input(z.object({ investmentId: z.string(), statementId: z.string(), amount }))
     .mutation(async ({ ctx, input }) => {
       const investment = await getOwnedInvestment(ctx.db, ctx.user.id, input.investmentId);
-      const statement = await getOwnedStatement(ctx.db, ctx.user.id, input.statementId);
-      const total = Math.abs(Number(statement.amount));
-      if (Number(statement.amount) === 0) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'This statement has no amount' });
-      }
-      const allocated = (await allocatedByStatement(ctx.db, [statement.id])).get(statement.id) ?? 0;
-      const value = Number(input.amount);
-      if (value <= 0 || value > total - allocated + PAISA) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: `Only ${roundCurrency(total - allocated)} of this payment is left to link`,
-        });
-      }
-      return ctx.db
-        .insert(investmentPayments)
-        .values({
-          userId: ctx.user.id,
-          investmentId: investment.id,
-          statementId: statement.id,
-          amount: roundCurrency(value).toFixed(2),
-        })
-        .onConflictDoUpdate({
-          target: [investmentPayments.investmentId, investmentPayments.statementId],
-          set: { amount: rounded(sql`${investmentPayments.amount} + excluded.amount`) },
-        })
-        .returning({ id: investmentPayments.id });
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const statement = await getOwnedStatement(ctx.db, ctx.user.id, input.statementId);
+        const total = Math.abs(Number(statement.amount));
+        if (total === 0) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'This statement has no amount' });
+        }
+        const links = await ctx.db
+          .select({
+            investmentId: investmentPayments.investmentId,
+            amount: investmentPayments.amount,
+          })
+          .from(investmentPayments)
+          .where(eq(investmentPayments.statementId, statement.id));
+        if (links.some((link) => link.investmentId === investment.id)) {
+          throw new TRPCError({
+            code: 'CONFLICT',
+            message: 'This payment is already linked. Unlink it first to change the amount',
+          });
+        }
+        const left = roundCurrency(
+          total - links.reduce((sum, link) => sum + Number(link.amount), 0),
+        );
+        const value = Number(input.amount);
+        if (value <= 0 || value > left + PAISA) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: `Only ${left} of this payment is left to link`,
+          });
+        }
+        return queue(
+          ctx.db
+            .insert(investmentPayments)
+            .values({
+              userId: ctx.user.id,
+              investmentId: investment.id,
+              statementId: statement.id,
+              amount: roundCurrency(value).toFixed(2),
+            })
+            .returning({ id: investmentPayments.id }),
+        ).rows;
+      });
     }),
 
   unlink: protectedProcedure

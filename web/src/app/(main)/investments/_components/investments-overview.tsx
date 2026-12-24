@@ -43,9 +43,10 @@ import { MS_PER_MINUTE } from '@/types';
 
 import { AssetAllocationCard } from './asset-allocation-card';
 import { getExcludedPortfolioDescription, getExcludedPortfolioTag } from './display';
-import { getSignedValueTone } from './investment-columns';
+import { getSignedValueTone } from './signed-value-tone';
 import { TimelineViewList, findViewLabel } from './timeline-view-list';
-import { YourNumbersCard } from './your-numbers-card';
+import { useTodayChange } from './use-today-change';
+import { separateHoldingLabels, YourNumbersCard } from './your-numbers-card';
 
 type DashboardData = RouterOutput['investments']['getInvestmentsInitialData']['dashboard'];
 
@@ -60,13 +61,13 @@ type ChartTab = 'gain' | 'daily' | 'value' | 'price';
 const AGGREGATE_CHARTS: Array<{ key: ChartTab; label: string }> = [
   { key: 'gain', label: 'Gain/loss' },
   { key: 'daily', label: 'Daily change' },
-  { key: 'value', label: 'Value vs invested' },
+  { key: 'value', label: 'Value' },
 ];
 
 const INSTRUMENT_CHARTS: Array<{ key: ChartTab; label: string }> = [
   { key: 'gain', label: 'Gain/loss' },
   { key: 'daily', label: 'Daily change' },
-  { key: 'value', label: 'Value vs invested' },
+  { key: 'value', label: 'Value' },
   { key: 'price', label: 'Unit price' },
 ];
 
@@ -155,6 +156,7 @@ export const InvestmentsOverview = ({
   onCategoryToggle: (category: InvestmentCategoryValue) => void;
   onSelect: (next: { category?: string[]; instrument?: string[] }) => void;
 }) => {
+  const today = useTodayChange(dashboard);
   const viewSelection = viewFromSelection(selection);
   const setViewSelection = (value: string) => {
     const category = parseCategoryViewValue(value);
@@ -246,6 +248,7 @@ export const InvestmentsOverview = ({
     invested: item.investedAmount,
     dayChange: item.dayChange,
     xirr: item.xirr,
+    firstInvestedAt: item.firstInvestedAt,
     openPositions: item.openPositions,
     closedPositions: item.closedPositions,
     selected: selectedCategories.has(item.category),
@@ -354,7 +357,7 @@ export const InvestmentsOverview = ({
     </>
   );
   const chartTabs = (
-    <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+    <div className="flex [scrollbar-width:none] gap-1 overflow-x-auto">
       {(isAggregateView ? AGGREGATE_CHARTS : INSTRUMENT_CHARTS).map((item) => (
         <Button
           key={item.key}
@@ -482,11 +485,22 @@ export const InvestmentsOverview = ({
           </aside>
         </div>
       </FullScreenDialog>
-      <AssetAllocationCard allocation={dashboard.assetAllocation} categories={categories} />
+      <AssetAllocationCard
+        allocation={dashboard.assetAllocation}
+        categories={categories}
+        leftOut={dashboard.separateHoldings
+          .filter((holding) => holding.openPositions > 0)
+          .map((holding) => ({
+            label: separateHoldingLabels[holding.key],
+            value: holding.valuationAmount,
+          }))}
+        today={today}
+      />
       <YourNumbersCard
         asOf={asOf}
         dashboard={dashboard}
         isLive={isLive}
+        today={today}
         totalCharges={totalCharges}
       />
     </div>
