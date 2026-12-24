@@ -33,6 +33,7 @@ import {
   buildInstrumentChart,
   buildLivePortfolio,
   buildSavedPortfolio,
+  changeInvestment,
   deleteInvestmentLot,
   getEpfoAccountLabel,
   getEpfoSummary,
@@ -829,13 +830,9 @@ export const investmentsRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await assertNotRsuRelease(ctx.db, ctx.user.id, input.id);
       await assertNotSoldLot(ctx.db, ctx.user.id, input.id);
-      return ctx.db
-        .update(investments)
-        .set({
-          ...normalizeInvestmentInput(input.createInvestmentSchema),
-        })
-        .where(and(eq(investments.id, input.id), eq(investments.userId, ctx.user.id)))
-        .returning({ id: investments.id });
+      return changeInvestment(ctx.db, ctx.user.id, input.id, {
+        ...normalizeInvestmentInput(input.createInvestmentSchema),
+      });
     }),
 
   closeInvestment: protectedProcedure
@@ -847,15 +844,11 @@ export const investmentsRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      return ctx.db
-        .update(investments)
-        .set({
-          isClosed: true,
-          closedAt: input.closedAt ?? new Date(),
-          amount: input.closedAmount,
-        })
-        .where(and(eq(investments.id, input.id), eq(investments.userId, ctx.user.id)))
-        .returning({ id: investments.id });
+      return changeInvestment(ctx.db, ctx.user.id, input.id, {
+        isClosed: true,
+        closedAt: input.closedAt ?? new Date(),
+        amount: input.closedAmount,
+      });
     }),
 
   sellUnits: protectedProcedure

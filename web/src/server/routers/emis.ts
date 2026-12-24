@@ -2,6 +2,7 @@ import { endOfMonth, parse } from 'date-fns';
 import { and, desc, eq, gte, inArray, lt, or, sql, sum } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { atomic } from '@/db/atomic';
 import { statementAttribute } from '@/db/attribute-sql';
 import type { EmiSplit } from '@/db/attributes';
 import { emis, selfTransferStatements, statements, recurringPayments } from '@/db/schema';
@@ -20,8 +21,6 @@ import {
   getEmis,
   getMaxInstallmentNoSubquery,
   getStatementAttributes,
-  lockEmiData,
-  lockStatementAttributes,
   verifyCreditCardAccount,
 } from '@/server/helpers/emi';
 import {
@@ -37,7 +36,7 @@ import {
   getEmiPaymentsInRange,
 } from '@/server/helpers/emi-calculations';
 import { getRecurringPaymentsInRange } from '@/server/helpers/recurring-calculations';
-import { insertLinkedStatement } from '@/server/helpers/statement';
+import { prepareLinkedStatement } from '@/server/helpers/statement';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import {
   createEmiSchema,
@@ -108,13 +107,15 @@ const changeEmiSplits = (
   emiId: string,
   change: (currentSplits: EmiSplit[]) => EmiSplit[],
 ) =>
-  db.transaction(async (tx) => {
-    const attributes = (await lockEmiData(tx, userId, emiId)).additionalAttributes;
-    await tx
-      .update(emis)
-      .set({ additionalAttributes: { ...attributes, splits: change(attributes.splits ?? []) } })
-      .where(and(eq(emis.id, emiId), eq(emis.userId, userId)));
-    return { success: true };
+  atomic(db, userId, async (queue) => {
+    const attributes = (await getEmiData(db, userId, emiId)).additionalAttributes;
+    queue(
+      db
+        .update(emis)
+        .set({ additionalAttributes: { ...attributes, splits: change(attributes.splits ?? []) } })
+        .where(and(eq(emis.id, emiId), eq(emis.userId, userId))),
+    );
+    return () => ({ success: true });
   });
 
 export const emisRouter = createTRPCRouter({
@@ -190,24 +191,19 @@ export const emisRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const peeked = (await getStatementAttributes(ctx.db, ctx.user.id, input.statementId))
-        .attributes;
-      if (typeof peeked.emiId !== 'string') {
-        throw new Error(STATEMENT_NOT_LINKED);
-      }
-      const { emiId } = peeked;
-      return ctx.db.transaction(async (tx) => {
-        await lockEmiData(tx, ctx.user.id, emiId);
-        const { attributes } = await lockStatementAttributes(tx, ctx.user.id, input.statementId);
-        if (attributes.emiId !== emiId) {
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const { attributes } = await getStatementAttributes(ctx.db, ctx.user.id, input.statementId);
+        const { emiId } = attributes;
+        if (typeof emiId !== 'string') {
           throw new Error(STATEMENT_NOT_LINKED);
         }
+        await getEmiData(ctx.db, ctx.user.id, emiId);
         const currentInstallmentNo =
           typeof attributes.installmentNo === 'number' ? attributes.installmentNo : null;
         if (currentInstallmentNo === null) {
           throw new Error('Statement does not have a valid installment number');
         }
-        const maxInstallmentNo = await getMaxInstallment(tx, ctx.user.id, emiId);
+        const maxInstallmentNo = await getMaxInstallment(ctx.db, ctx.user.id, emiId);
         if (maxInstallmentNo === null) {
           throw new Error(STATEMENT_NOT_LINKED);
         }
@@ -216,17 +212,19 @@ export const emisRouter = createTRPCRouter({
             `Cannot unlink installment ${currentInstallmentNo}. Only the last payment (installment ${maxInstallmentNo}) can be unlinked.`,
           );
         }
-        await tx
-          .update(statements)
-          .set({
-            additionalAttributes: {
-              ...attributes,
-              emiId: undefined,
-              installmentNo: undefined,
-            },
-          })
-          .where(eq(statements.id, input.statementId));
-        return { success: true };
+        queue(
+          ctx.db
+            .update(statements)
+            .set({
+              additionalAttributes: {
+                ...attributes,
+                emiId: undefined,
+                installmentNo: undefined,
+              },
+            })
+            .where(eq(statements.id, input.statementId)),
+        );
+        return () => ({ success: true });
       });
     }),
   linkStatement: protectedProcedure
@@ -237,9 +235,9 @@ export const emisRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (tx) => {
-        const emi = await lockEmiData(tx, ctx.user.id, input.emiId);
-        const statement = await lockStatementAttributes(tx, ctx.user.id, input.statementId);
+      atomic(ctx.db, ctx.user.id, async (queue) => {
+        const emi = await getEmiData(ctx.db, ctx.user.id, input.emiId);
+        const statement = await getStatementAttributes(ctx.db, ctx.user.id, input.statementId);
         const { attributes } = statement;
         if (attributes.emiId !== undefined) {
           throw new Error('Statement is already linked to an EMI');
@@ -247,7 +245,7 @@ export const emisRouter = createTRPCRouter({
         const { schedule: payments } = calculateSchedule(emi);
         const firstPayment = payments[0].installment;
         let lastInstallmentNo = firstPayment - 1;
-        const maxInstallmentNo = await getMaxInstallment(tx, ctx.user.id, input.emiId);
+        const maxInstallmentNo = await getMaxInstallment(ctx.db, ctx.user.id, input.emiId);
         if (maxInstallmentNo !== null) {
           lastInstallmentNo = parseFloatSafe(maxInstallmentNo);
         }
@@ -260,30 +258,32 @@ export const emisRouter = createTRPCRouter({
         if (!matchConfirmed) {
           throw new Error('Statement does not match with the payments');
         }
-        await tx
-          .update(statements)
-          .set({
-            additionalAttributes: {
-              ...attributes,
-              emiId: input.emiId,
-              installmentNo: lastInstallmentNo + 1,
-            },
-          })
-          .where(eq(statements.id, input.statementId));
-        return {
+        queue(
+          ctx.db
+            .update(statements)
+            .set({
+              additionalAttributes: {
+                ...attributes,
+                emiId: input.emiId,
+                installmentNo: lastInstallmentNo + 1,
+              },
+            })
+            .where(eq(statements.id, input.statementId)),
+        );
+        return () => ({
           success: true,
           installmentNo: lastInstallmentNo + 1,
-        };
+        });
       }),
     ),
   recordPayment: protectedProcedure
     .input(createStatementSchema.extend({ emiId: z.string() }))
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (tx) => {
+      atomic(ctx.db, ctx.user.id, async (queue) => {
         const { emiId, ...statement } = input;
-        const emi = await lockEmiData(tx, ctx.user.id, emiId);
+        const emi = await getEmiData(ctx.db, ctx.user.id, emiId);
         const { schedule } = calculateSchedule(emi);
-        const paidTill = await getMaxInstallment(tx, ctx.user.id, emiId);
+        const paidTill = await getMaxInstallment(ctx.db, ctx.user.id, emiId);
         const installmentNo =
           paidTill === null ? schedule[0]?.installment : parseFloatSafe(paidTill) + 1;
         const instalment = schedule.find((row) => row.installment === installmentNo);
@@ -295,11 +295,14 @@ export const emisRouter = createTRPCRouter({
             `Instalment ${String(installmentNo)} can only be paid within ${String(INSTALMENT_WINDOW_DAYS)} days of its due date`,
           );
         }
-        const created = await insertLinkedStatement(tx, ctx.user.id, statement, {
+        const values = await prepareLinkedStatement(ctx.db, ctx.user.id, statement, {
           emiId,
           installmentNo,
         });
-        return [{ ...created, installmentNo }];
+        const created = queue(
+          ctx.db.insert(statements).values(values).returning({ id: statements.id }),
+        );
+        return () => [{ ...created.rows()[0], installmentNo }];
       }),
     ),
   getLinkCandidates: protectedProcedure

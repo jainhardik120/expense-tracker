@@ -1,14 +1,14 @@
 import { is } from 'drizzle-orm';
-import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import * as authSchema from '@/db/auth-schema';
+import { getTableConfig, Table } from '@/db/dialect';
 import * as schema from '@/db/schema';
 
 import { excludedTables, transferTables } from './tables';
 
-const allTables: PgTable[] = [...Object.values(schema), ...Object.values(authSchema)].flatMap(
-  (value: unknown) => (is(value, PgTable) ? [value] : []),
+const allTables: Table[] = [...Object.values(schema), ...Object.values(authSchema)].flatMap(
+  (value: unknown) => (is(value, Table) ? [value] : []),
 );
 
 describe('data transfer tables', () => {

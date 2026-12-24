@@ -1,7 +1,20 @@
-import { and, asc, eq, getTableColumns, inArray, sql, count as countRows } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  lte,
+  sql,
+  count as countRows,
+} from 'drizzle-orm';
 import { z } from 'zod';
 
+import { atomic } from '@/db/atomic';
+import { statementAttribute } from '@/db/attribute-sql';
 import type { StatementAttributes } from '@/db/attributes';
+import { accountMovement, asText, nameOrder, totalOf } from '@/db/expressions';
 import { recurringPayments, statements } from '@/db/schema';
 import { getDefaultDateRange, getTimezone, startOfDayLocal } from '@/lib/date';
 import { type Database } from '@/lib/db';
@@ -13,7 +26,7 @@ import {
   isOccurrenceSettled,
   assertLinkableDate,
 } from '@/server/helpers/recurring-calculations';
-import { insertLinkedStatement } from '@/server/helpers/statement';
+import { prepareLinkedStatement } from '@/server/helpers/statement';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import {
   createRecurringPaymentSchema,
@@ -25,12 +38,18 @@ import {
   getLinkedStatementsRecurringPayment,
   getRecurringLinkedStatements,
   getRecurringPayment,
-  lockStatementAttributes,
+  getStatementAttributes,
 } from '../helpers/emi';
 
 const RECURRING_PAYMENT_NOT_FOUND = 'Recurring payment not found';
 
-const isEnded = sql`(${recurringPayments.endDate} IS NOT NULL AND ${recurringPayments.endDate} <= now())`;
+const isEnded = () =>
+  and(isNotNull(recurringPayments.endDate), lte(recurringPayments.endDate, new Date()));
+
+const linkedToPayment = and(
+  eq(statements.userId, recurringPayments.userId),
+  eq(statementAttribute('recurringPaymentId'), asText(recurringPayments.id)),
+);
 
 const setStatementAttributes = (
   db: Database,
@@ -38,13 +57,15 @@ const setStatementAttributes = (
   statementId: string,
   changes: StatementAttributes,
 ) =>
-  db.transaction(async (tx) => {
-    const { attributes } = await lockStatementAttributes(tx, userId, statementId);
-    await tx
-      .update(statements)
-      .set({ additionalAttributes: { ...attributes, ...changes } })
-      .where(eq(statements.id, statementId));
-    return { success: true };
+  atomic(db, userId, async (queue) => {
+    const { attributes } = await getStatementAttributes(db, userId, statementId);
+    queue(
+      db
+        .update(statements)
+        .set({ additionalAttributes: { ...attributes, ...changes } })
+        .where(eq(statements.id, statementId)),
+    );
+    return () => ({ success: true });
   });
 
 export const recurringPaymentsRouter = createTRPCRouter({
@@ -67,15 +88,23 @@ export const recurringPaymentsRouter = createTRPCRouter({
         .where(and(...conditions));
 
       const offset = (input.page - 1) * input.perPage;
+      const totalPaid = ctx.db
+        .select({ value: totalOf(sql`-(${accountMovement})`) })
+        .from(statements)
+        .where(linkedToPayment);
+      const transactionCount = ctx.db
+        .select({ value: countRows() })
+        .from(statements)
+        .where(linkedToPayment);
       const payments = await ctx.db
         .select({
           ...getTableColumns(recurringPayments),
-          totalPaid: sql<string>`(SELECT coalesce(sum(CASE WHEN s."statementKind" = 'expense' THEN s.amount ELSE -s.amount END), 0)::text FROM statements s WHERE s.user_id = "recurring_payments"."user_id" AND s.additional_attributes->>'recurringPaymentId' = "recurring_payments"."id"::text)`,
-          transactionCount: sql<number>`(SELECT count(*)::int FROM statements s WHERE s.user_id = "recurring_payments"."user_id" AND s.additional_attributes->>'recurringPaymentId' = "recurring_payments"."id"::text)`,
+          totalPaid: sql<string>`(${totalPaid})`.mapWith(String),
+          transactionCount: sql<number>`(${transactionCount})`.mapWith(Number),
         })
         .from(recurringPayments)
         .where(and(...conditions))
-        .orderBy(sql`${isEnded} ASC`, asc(recurringPayments.name))
+        .orderBy(asc(sql`${isEnded()}`), nameOrder(recurringPayments.name))
         .limit(input.perPage)
         .offset(offset);
 
@@ -210,25 +239,27 @@ export const recurringPaymentsRouter = createTRPCRouter({
         getRecurringPayment(ctx.db, ctx.user.id, input.recurringPaymentId),
         getTimezone(),
       ]);
-      return ctx.db.transaction(async (tx) => {
-        const { attributes, createdAt } = await lockStatementAttributes(
-          tx,
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const { attributes, createdAt } = await getStatementAttributes(
+          ctx.db,
           ctx.user.id,
           input.statementId,
         );
         assertLinkableDate(
           recurringPayment,
           createdAt,
-          await getLinkedStatementsRecurringPayment(tx, ctx.user.id, recurringPayment.id),
+          await getLinkedStatementsRecurringPayment(ctx.db, ctx.user.id, recurringPayment.id),
           timezone,
         );
-        await tx
-          .update(statements)
-          .set({
-            additionalAttributes: { ...attributes, recurringPaymentId: input.recurringPaymentId },
-          })
-          .where(eq(statements.id, input.statementId));
-        return { success: true };
+        queue(
+          ctx.db
+            .update(statements)
+            .set({
+              additionalAttributes: { ...attributes, recurringPaymentId: input.recurringPaymentId },
+            })
+            .where(eq(statements.id, input.statementId)),
+        );
+        return () => ({ success: true });
       });
     }),
 
@@ -246,7 +277,10 @@ export const recurringPaymentsRouter = createTRPCRouter({
         await getLinkedStatementsRecurringPayment(ctx.db, ctx.user.id, recurringPaymentId),
         timezone,
       );
-      return [await insertLinkedStatement(ctx.db, ctx.user.id, statement, { recurringPaymentId })];
+      const values = await prepareLinkedStatement(ctx.db, ctx.user.id, statement, {
+        recurringPaymentId,
+      });
+      return ctx.db.insert(statements).values(values).returning({ id: statements.id });
     }),
 
   unlinkStatement: protectedProcedure

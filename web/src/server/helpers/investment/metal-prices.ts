@@ -1,5 +1,5 @@
 import { subDays } from 'date-fns';
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sum } from 'drizzle-orm';
 
 import { instrumentAssetClasses, investments, marketPrices } from '@/db/schema';
 import type { Database } from '@/lib/db';
@@ -31,12 +31,14 @@ import {
   DEFAULT_USER_AGENT,
   fetchLiveJson,
   fetchText,
+  splitIntoChunks,
   startOfDay,
 } from './shared';
 
 import type { PriceHistoryPoint, Quote } from './types';
 
 const LIVE_TTL_MS = MS_PER_MINUTE;
+const STORE_CHUNK = 1000;
 const PERCENT = 100;
 const GROWW_API = 'https://groww.in/v1/api';
 const CANDLE_MINUTES = 5;
@@ -314,7 +316,7 @@ const getReferenceEtf = async (db: Database, userId: string, metal: AssetClassTa
       ),
     )
     .groupBy(investments.instrumentCode)
-    .orderBy(desc(sql`sum(${investments.investmentAmount})`))
+    .orderBy(desc(sum(investments.investmentAmount)))
     .limit(1);
   return holdings.at(0)?.code ?? METALS[metal].defaultEtf;
 };
@@ -368,10 +370,10 @@ const loadMcxCloses = async (db: Database, metal: AssetClassTagValue, earliest: 
   });
   const finished = fresh.filter(({ day }) => day !== today);
   if (finished.length > 0) {
-    await db
-      .insert(marketPrices)
-      .values(finished.map((row) => ({ ...row, price: row.price.toString() })))
-      .onConflictDoNothing();
+    const rows = finished.map((row) => ({ ...row, price: row.price.toString() }));
+    for (const chunk of splitIntoChunks(rows, STORE_CHUNK)) {
+      await db.insert(marketPrices).values(chunk).onConflictDoNothing();
+    }
   }
   for (const { day, price } of fresh) {
     closes.set(day, price);

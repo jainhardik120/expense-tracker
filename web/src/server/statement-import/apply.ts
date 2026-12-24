@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { fromZonedTime } from 'date-fns-tz';
 import { and, eq, inArray } from 'drizzle-orm';
 
+import { atomic, type Queue } from '@/db/atomic';
+import { insertAll } from '@/db/insert-all';
 import {
   selfTransferStatements,
   smsNotifications,
@@ -52,8 +54,6 @@ export type ApplyResult = {
   redated: number;
 };
 
-type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
-
 const paise = (value: number) => Math.round(value * PAISE);
 const signed = (amount: number, direction: 'debit' | 'credit') =>
   direction === 'debit' ? -amount : amount;
@@ -63,8 +63,9 @@ const localMidnight = (date: string, timeZone: string) =>
 
 type Addition = Extract<ReviewSuggestion, { type: 'add' | 'add_difference' }>;
 
-const insertAddition = async (
-  tx: Tx,
+const insertAddition = (
+  db: Database,
+  queue: Queue,
   userId: string,
   accountId: string,
   addition: Addition,
@@ -76,17 +77,18 @@ const insertAddition = async (
       throw new Error(`Pick the other account for "${addition.description}"`);
     }
     const incoming = addition.direction === 'credit';
-    const inserted = await tx
-      .insert(selfTransferStatements)
-      .values({
+    const id = randomUUID();
+    queue(
+      db.insert(selfTransferStatements).values({
+        id,
         userId,
         fromAccountId: incoming ? decision.counterpartyAccountId : accountId,
         toAccountId: incoming ? accountId : decision.counterpartyAccountId,
         amount: addition.amount.toFixed(2),
         createdAt,
-      })
-      .returning({ id: selfTransferStatements.id });
-    return { selfTransferId: inserted.at(0)?.id ?? null, statementId: null };
+      }),
+    );
+    return { selfTransferId: id, statementId: null };
   }
   const category = decision.category.trim();
   if (category === '') {
@@ -96,9 +98,10 @@ const insertAddition = async (
     decision.statementKind === 'expense'
       ? -signed(addition.amount, addition.direction)
       : signed(addition.amount, addition.direction);
-  const inserted = await tx
-    .insert(statements)
-    .values({
+  const id = randomUUID();
+  queue(
+    db.insert(statements).values({
+      id,
       userId,
       accountId,
       amount: value.toFixed(2),
@@ -106,13 +109,14 @@ const insertAddition = async (
       tags: decision.tags,
       statementKind: decision.statementKind,
       createdAt,
-    })
-    .returning({ id: statements.id });
-  return { statementId: inserted.at(0)?.id ?? null, selfTransferId: null };
+    }),
+  );
+  return { statementId: id, selfTransferId: null };
 };
 
 const updateLedgerAmount = async (
-  tx: Tx,
+  db: Database,
+  queue: Queue,
   userId: string,
   row: ReviewLedgerRow,
   deltaPaise: number,
@@ -124,29 +128,29 @@ const updateLedgerAmount = async (
   const magnitude = Math.abs(next) / PAISE;
   if (row.source === 'self_transfer') {
     const current = (
-      await tx
+      await db
         .select({ amount: selfTransferStatements.amount })
         .from(selfTransferStatements)
         .where(
           and(eq(selfTransferStatements.id, row.id), eq(selfTransferStatements.userId, userId)),
         )
-        .for('update')
     ).at(0);
     if (current === undefined || paise(Number(current.amount)) !== paise(row.amount)) {
       throw new Error('A transfer changed while you were reviewing — reload and try again');
     }
-    await tx
-      .update(selfTransferStatements)
-      .set({ amount: magnitude.toFixed(2) })
-      .where(eq(selfTransferStatements.id, row.id));
+    queue(
+      db
+        .update(selfTransferStatements)
+        .set({ amount: magnitude.toFixed(2) })
+        .where(eq(selfTransferStatements.id, row.id)),
+    );
     return;
   }
   const current = (
-    await tx
+    await db
       .select({ amount: statements.amount, taxableAmount: statements.taxableAmount })
       .from(statements)
       .where(and(eq(statements.id, row.id), eq(statements.userId, userId)))
-      .for('update')
   ).at(0);
   if (current === undefined || paise(Math.abs(Number(current.amount))) !== paise(row.amount)) {
     throw new Error('A statement changed while you were reviewing — reload and try again');
@@ -160,10 +164,12 @@ const updateLedgerAmount = async (
       taxableAmount = null;
     }
   }
-  await tx
-    .update(statements)
-    .set({ amount: stored.toFixed(2), taxableAmount })
-    .where(eq(statements.id, row.id));
+  queue(
+    db
+      .update(statements)
+      .set({ amount: stored.toFixed(2), taxableAmount })
+      .where(eq(statements.id, row.id)),
+  );
 };
 
 const localDate = (date: string) => {
@@ -172,7 +178,8 @@ const localDate = (date: string) => {
 };
 
 const redateLedger = async (
-  tx: Tx,
+  db: Database,
+  queue: Queue,
   userId: string,
   row: ReviewLedgerRow,
   date: string,
@@ -180,20 +187,21 @@ const redateLedger = async (
 ) => {
   const table = row.source === 'self_transfer' ? selfTransferStatements : statements;
   const current = (
-    await tx
+    await db
       .select({ createdAt: table.createdAt })
       .from(table)
       .where(and(eq(table.id, row.id), eq(table.userId, userId)))
-      .for('update')
   ).at(0);
   if (current === undefined) {
     throw new Error(`"${row.label}" no longer exists — reload and try again`);
   }
   const picked = localDate(date);
-  await tx
-    .update(table)
-    .set({ createdAt: withZonedDatePart(current.createdAt, picked, timeZone) })
-    .where(eq(table.id, row.id));
+  queue(
+    db
+      .update(table)
+      .set({ createdAt: withZonedDatePart(current.createdAt, picked, timeZone) })
+      .where(eq(table.id, row.id)),
+  );
 };
 
 const linkFor = (key: string) =>
@@ -243,12 +251,12 @@ export const applyImport = instrumentedFunction(
       suggestion.type === 'add' && suggestion.smsId !== null ? [suggestion.smsId] : [],
     );
 
-    return db.transaction(async (tx) => {
+    return atomic(db, userId, async (queue) => {
       const smsTimes = new Map(
         smsIds.length === 0
           ? []
           : (
-              await tx
+              await db
                 .select({ id: smsNotifications.id, createdAt: smsNotifications.createdAt })
                 .from(smsNotifications)
                 .where(
@@ -258,7 +266,6 @@ export const applyImport = instrumentedFunction(
                     inArray(smsNotifications.id, smsIds),
                   ),
                 )
-                .for('update')
             ).map((row) => [row.id, row.createdAt]),
       );
 
@@ -292,7 +299,7 @@ export const applyImport = instrumentedFunction(
         if (suggestion.type === 'redate') {
           const row = ledger[suggestion.ledger];
           if (row !== undefined) {
-            await redateLedger(tx, userId, row, suggestion.to, timeZone);
+            await redateLedger(db, queue, userId, row, suggestion.to, timeZone);
             links.set(row.key, linkFor(row.key));
             redated += 1;
           }
@@ -315,8 +322,9 @@ export const applyImport = instrumentedFunction(
           smsTime === undefined
             ? localMidnight(suggestion.date, timeZone)
             : withZonedDatePart(smsTime, localDate(suggestion.date), timeZone);
-        const created = await insertAddition(
-          tx,
+        const created = insertAddition(
+          db,
+          queue,
           userId,
           accountId,
           suggestion,
@@ -324,14 +332,14 @@ export const applyImport = instrumentedFunction(
           createdAt,
         );
         const id = created.statementId ?? created.selfTransferId;
-        if (id !== null) {
-          links.set(randomUUID(), created);
-        }
-        if (smsTime !== undefined && suggestion.smsId !== null && id !== null) {
-          await tx
-            .update(smsNotifications)
-            .set({ status: 'inserted', additionalAttributes: { statementId: id } })
-            .where(eq(smsNotifications.id, suggestion.smsId));
+        links.set(randomUUID(), created);
+        if (smsTime !== undefined && suggestion.smsId !== null) {
+          queue(
+            db
+              .update(smsNotifications)
+              .set({ status: 'inserted', additionalAttributes: { statementId: id } })
+              .where(eq(smsNotifications.id, suggestion.smsId)),
+          );
         }
         added += 1;
       }
@@ -341,7 +349,7 @@ export const applyImport = instrumentedFunction(
         if (row === undefined || delta === 0) {
           continue;
         }
-        await updateLedgerAmount(tx, userId, row, delta);
+        await updateLedgerAmount(db, queue, userId, row, delta);
         links.set(key, linkFor(key));
       }
 
@@ -351,28 +359,32 @@ export const applyImport = instrumentedFunction(
         redated,
       };
       if (!finish) {
-        return result;
+        return () => result;
       }
 
-      if (links.size > 0) {
-        await tx
-          .insert(statementImportLinks)
-          .values([...links.values()].map((link) => ({ importId, ...link })));
-      }
+      insertAll(
+        db,
+        statementImportLinks,
+        [...links.values()].map((link) => ({ importId, ...link })),
+      ).forEach((insert) => {
+        queue(insert);
+      });
 
-      await tx
-        .update(statementImports)
-        .set({
-          status: 'applied',
-          appliedAt: new Date(),
-          outcome: {
-            matches: review.groups.map((group) => ({ rows: group.rows, ledger: group.ledger })),
-            ...result,
-          },
-        })
-        .where(eq(statementImports.id, importId));
+      queue(
+        db
+          .update(statementImports)
+          .set({
+            status: 'applied',
+            appliedAt: new Date(),
+            outcome: {
+              matches: review.groups.map((group) => ({ rows: group.rows, ledger: group.ledger })),
+              ...result,
+            },
+          })
+          .where(eq(statementImports.id, importId)),
+      );
 
-      return result;
+      return () => result;
     });
   },
 );

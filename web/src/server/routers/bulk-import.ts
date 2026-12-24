@@ -3,6 +3,8 @@ import { fromZonedTime } from 'date-fns-tz';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { runTogether } from '@/db/dialect';
+import { insertAll } from '@/db/insert-all';
 import { bankAccount, friendsProfiles, statements } from '@/db/schema';
 import { getTimezone } from '@/lib/date';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
@@ -271,10 +273,10 @@ export const bulkImportRouter = createTRPCRouter({
       );
     }
 
-    const result = await ctx.db.insert(statements).values(statementsToInsert).returning();
+    await runTogether(ctx.db, insertAll(ctx.db, statements, statementsToInsert));
 
     return {
-      imported: result.length,
+      imported: statementsToInsert.length,
       failed: errors.length,
     };
   }),

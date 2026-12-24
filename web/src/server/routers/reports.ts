@@ -1,9 +1,10 @@
 import { and, asc, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { atomic } from '@/db/atomic';
 import { reportBoundaries, reportTemplates } from '@/db/schema';
 import { startOfDayLocal, getTimezone } from '@/lib/date';
-import { type Database, lockUser } from '@/lib/db';
+import { type Database } from '@/lib/db';
 import { getRawDataForCustomAggregation, processAggregatedData } from '@/server/helpers/summary';
 import { buildReportInput } from '@/server/reports/report-input';
 import { getStoredReportTemplate } from '@/server/reports/stored-template';
@@ -17,13 +18,12 @@ const createBoundarySchema = z.object({
 });
 
 const assertBoundaryDateFree = async (
-  tx: Database,
+  db: Database,
   userId: string,
   boundaryDate: Date,
   exceptId?: string,
 ) => {
-  await lockUser(tx, 'report-boundaries', userId);
-  const taken = await tx
+  const taken = await db
     .select({ id: reportBoundaries.id })
     .from(reportBoundaries)
     .where(
@@ -52,12 +52,11 @@ export const reportsRouter = createTRPCRouter({
     .input(createBoundarySchema)
     .mutation(async ({ ctx, input }) => {
       const boundaryDate = startOfDayLocal(input.boundaryDate, await getTimezone());
-      return ctx.db.transaction(async (tx) => {
-        await assertBoundaryDateFree(tx, ctx.user.id, boundaryDate);
-        return tx
-          .insert(reportBoundaries)
-          .values({ userId: ctx.user.id, boundaryDate })
-          .returning();
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        await assertBoundaryDateFree(ctx.db, ctx.user.id, boundaryDate);
+        return queue(
+          ctx.db.insert(reportBoundaries).values({ userId: ctx.user.id, boundaryDate }).returning(),
+        ).rows;
       });
     }),
 
@@ -79,13 +78,15 @@ export const reportsRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const boundaryDate = startOfDayLocal(input.boundaryDate, await getTimezone());
-      return ctx.db.transaction(async (tx) => {
-        await assertBoundaryDateFree(tx, ctx.user.id, boundaryDate, input.id);
-        return tx
-          .update(reportBoundaries)
-          .set({ boundaryDate })
-          .where(and(eq(reportBoundaries.id, input.id), eq(reportBoundaries.userId, ctx.user.id)))
-          .returning();
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        await assertBoundaryDateFree(ctx.db, ctx.user.id, boundaryDate, input.id);
+        return queue(
+          ctx.db
+            .update(reportBoundaries)
+            .set({ boundaryDate })
+            .where(and(eq(reportBoundaries.id, input.id), eq(reportBoundaries.userId, ctx.user.id)))
+            .returning(),
+        ).rows;
       });
     }),
 

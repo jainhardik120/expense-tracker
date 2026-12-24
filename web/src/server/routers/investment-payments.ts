@@ -1,8 +1,9 @@
 import { TRPCError } from '@trpc/server';
 import { addDays, differenceInCalendarDays, subDays } from 'date-fns';
-import { and, asc, eq, gt, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, lt, lte, or, sql, count } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { rounded, totalOf } from '@/db/expressions';
 import {
   bankAccount,
   investmentPayments,
@@ -39,7 +40,7 @@ const allocatedByStatement = async (db: Database, statementIds: string[]) => {
   const rows = await db
     .select({
       statementId: investmentPayments.statementId,
-      total: sql<string>`sum(${investmentPayments.amount})`,
+      total: totalOf(investmentPayments.amount),
     })
     .from(investmentPayments)
     .where(inArray(investmentPayments.statementId, statementIds))
@@ -58,7 +59,7 @@ const allocatedByInvestment = async (
   const rows = await db
     .select({
       investmentId: investmentPayments.investmentId,
-      total: sql<string>`sum(${investmentPayments.amount})`,
+      total: totalOf(investmentPayments.amount),
     })
     .from(investmentPayments)
     .innerJoin(statements, eq(statements.id, investmentPayments.statementId))
@@ -142,13 +143,13 @@ const traceTransferFunding = async (
   statementId: string,
 ): Promise<FundingSource[] | null> => {
   const [ownIncome] = await db
-    .select({ count: sql<number>`count(*)::int` })
+    .select({ count: count() })
     .from(statements)
     .where(
       and(
         eq(statements.userId, userId),
         eq(statements.accountId, accountId),
-        sql`${statements.amount} > 0`,
+        gt(statements.amount, '0'),
       ),
     );
   if (ownIncome.count > 0) {
@@ -528,7 +529,7 @@ export const investmentPaymentsRouter = createTRPCRouter({
         })
         .onConflictDoUpdate({
           target: [investmentPayments.investmentId, investmentPayments.statementId],
-          set: { amount: sql`${investmentPayments.amount} + excluded.amount` },
+          set: { amount: rounded(sql`${investmentPayments.amount} + excluded.amount`) },
         })
         .returning({ id: investmentPayments.id });
     }),

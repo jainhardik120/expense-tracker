@@ -1,8 +1,11 @@
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, notExists, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { listLength } from '@/db/dialect';
+import { isPresent, nameOrder } from '@/db/expressions';
 import {
   bankAccount,
+  type InboundEmailAttachment,
   inboundEmails,
   smsNotifications,
   statementImports,
@@ -89,6 +92,9 @@ const withFreshCheck = async <T extends { status: string }>(
 const ownedImport = (id: string, userId: string) =>
   and(eq(statementImports.id, id), eq(statementImports.userId, userId));
 
+const awaitsImport = ({ mimeType, importId, importOutcome }: InboundEmailAttachment) =>
+  mimeType === 'application/pdf' && importId === undefined && importOutcome !== 'not_statement';
+
 export const statementImportsRouter = createTRPCRouter({
   getOverview: protectedProcedure.query(async ({ ctx }) => {
     const [smsRows, reviewRows, emailRows, balances] = await Promise.all([
@@ -105,14 +111,18 @@ export const statementImportsRouter = createTRPCRouter({
           and(eq(statementImports.userId, ctx.user.id), eq(statementImports.status, 'review')),
         ),
       ctx.db
-        .select({ value: count() })
+        .select({ attachments: inboundEmails.attachments })
         .from(inboundEmails)
         .where(
           and(
             eq(inboundEmails.userId, ctx.user.id),
             eq(inboundEmails.status, 'received'),
-            sql`jsonb_path_exists(${inboundEmails.attachments}, '$[*] ? (@.mimeType == "application/pdf" && !exists(@.importId) && (!exists(@.importOutcome) || @.importOutcome != "not_statement"))')`,
-            sql`NOT EXISTS (SELECT 1 FROM statement_imports i WHERE i.inbound_email_id = "inbound_emails"."id")`,
+            notExists(
+              ctx.db
+                .select({ id: statementImports.id })
+                .from(statementImports)
+                .where(eq(statementImports.inboundEmailId, inboundEmails.id)),
+            ),
           ),
         ),
       getBalanceChecks(ctx.db, ctx.user.id),
@@ -120,7 +130,8 @@ export const statementImportsRouter = createTRPCRouter({
     return {
       pendingSms: smsRows.at(0)?.value ?? 0,
       statementsToReview: reviewRows.at(0)?.value ?? 0,
-      emailsNotImported: emailRows.at(0)?.value ?? 0,
+      emailsNotImported: emailRows.filter(({ attachments }) => attachments.some(awaitsImport))
+        .length,
       balanceMismatches: balances.filter((account) => account.status === 'mismatch').length,
       uncheckedAccounts: balances.filter((account) => account.status === 'unchecked').length,
     };
@@ -141,7 +152,7 @@ export const statementImportsRouter = createTRPCRouter({
           'credit_card' | 'bank_account'
         >`COALESCE(${statementImports.summary}->>'kind', 'credit_card')`,
         status: statementImports.status,
-        rowCount: sql<number>`jsonb_array_length(${statementImports.rows})`,
+        rowCount: listLength(statementImports.rows),
         outcome: statementImports.outcome,
         check: statementImports.check,
         createdAt: statementImports.createdAt,
@@ -255,12 +266,12 @@ export const statementImportsRouter = createTRPCRouter({
         accountName: bankAccount.accountName,
         issuer: statementSources.issuer,
         cardLast4: statementSources.cardLast4,
-        hasPassword: sql<boolean>`${statementSources.password} IS NOT NULL`,
+        hasPassword: isPresent(statementSources.password),
       })
       .from(statementSources)
       .innerJoin(bankAccount, eq(bankAccount.id, statementSources.accountId))
       .where(eq(statementSources.userId, ctx.user.id))
-      .orderBy(bankAccount.accountName),
+      .orderBy(nameOrder(bankAccount.accountName)),
   ),
   savePassword: protectedProcedure
     .input(

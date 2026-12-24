@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
+
 import { TRPCError } from '@trpc/server';
 import { subDays } from 'date-fns';
-import { and, asc, eq, inArray, max, sql, sum } from 'drizzle-orm';
+import { and, asc, eq, inArray, max, sum } from 'drizzle-orm';
 
+import { atomic, type Queue } from '@/db/atomic';
 import { investments, rsuVests } from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { normalizeStockMarket } from '@/lib/investments';
@@ -17,8 +20,6 @@ const FX_KEY = 'fx:USDINR';
 const PRICE_LOOKBACK_DAYS = 7;
 const PRICE_DECIMALS = 4;
 const AMOUNT_DECIMALS = 2;
-
-type Executor = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
 
 const round = (value: number, decimals: number) => Number(value.toFixed(decimals));
 
@@ -38,7 +39,7 @@ const priceOnOrBefore = (points: { date: Date; price: number }[] | undefined, da
   return points?.findLast((point) => startOfDay(point.date).getTime() <= target)?.price ?? null;
 };
 
-const loadReleasedByGrant = async (db: Executor, grantIds: string[]) => {
+const loadReleasedByGrant = async (db: Database, grantIds: string[]) => {
   if (grantIds.length === 0) {
     return new Map<string, { units: number; lastVestDate: Date | null }>();
   }
@@ -91,7 +92,7 @@ export const withRsuVesting = async <Row extends InvestmentRow>(
   });
 };
 
-const loadGrants = (db: Executor, userId: string) =>
+const loadGrants = (db: Database, userId: string) =>
   db
     .select()
     .from(investments)
@@ -201,7 +202,7 @@ export const getRsuSummary = async (db: Database, userId: string, asOf = new Dat
   };
 };
 
-const loadOwnedGrant = async (db: Executor, userId: string, grantId: string) => {
+const loadOwnedGrant = async (db: Database, userId: string, grantId: string) => {
   const rows = await db
     .select()
     .from(investments)
@@ -215,12 +216,11 @@ const loadOwnedGrant = async (db: Executor, userId: string, grantId: string) => 
   return grant;
 };
 
-const loadOwnedVest = async (db: Executor, userId: string, vestId: string) => {
+const loadOwnedVest = async (db: Database, userId: string, vestId: string) => {
   const rows = await db
     .select()
     .from(rsuVests)
-    .where(and(eq(rsuVests.id, vestId), eq(rsuVests.userId, userId)))
-    .for('update');
+    .where(and(eq(rsuVests.id, vestId), eq(rsuVests.userId, userId)));
   const vest = rows.at(0);
   if (vest === undefined) {
     throw new TRPCError({ code: 'NOT_FOUND', message: 'Vest not found' });
@@ -258,7 +258,8 @@ export const deleteRsuVest = async (db: Database, userId: string, vestId: string
 };
 
 const syncReleasedLot = async (
-  tx: Executor,
+  db: Database,
+  queue: Queue,
   userId: string,
   vest: typeof rsuVests.$inferSelect,
   grant: typeof investments.$inferSelect,
@@ -266,7 +267,7 @@ const syncReleasedLot = async (
   unitPrice: number,
 ) => {
   const unitsSold =
-    vest.releasedInvestmentId === null ? 0 : await loadSoldUnits(tx, vest.releasedInvestmentId);
+    vest.releasedInvestmentId === null ? 0 : await loadSoldUnits(db, vest.releasedInvestmentId);
   const unitsLeft = round(unitsReleased - unitsSold, PRICE_DECIMALS);
   if (unitsSold > 0 && unitsLeft <= 0) {
     throw new TRPCError({
@@ -283,36 +284,49 @@ const syncReleasedLot = async (
     if (unitsReleased <= 0) {
       return null;
     }
-    const inserted = await tx
-      .insert(investments)
-      .values({
+    const id = randomUUID();
+    queue(
+      db.insert(investments).values({
+        id,
         userId,
         investmentKind: 'stocks',
         instrumentCode: grant.instrumentCode,
         stockMarket: grant.stockMarket,
         isRsu: false,
         ...values,
-      })
-      .returning({ id: investments.id });
-    return inserted.at(0)?.id ?? null;
+      }),
+    );
+    return id;
   }
   if (unitsReleased <= 0) {
-    await tx
-      .delete(investments)
-      .where(and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId)));
+    queue(
+      db
+        .delete(investments)
+        .where(and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId))),
+    );
     return null;
   }
-  await tx
-    .update(investments)
-    .set(values)
-    .where(and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId)));
-  if (unitsSold > 0) {
-    await tx
+  queue(
+    db
       .update(investments)
-      .set({
-        investmentAmount: sql`round(${investments.units} * ${unitPrice}::numeric, ${sql.raw(String(AMOUNT_DECIMALS))})`,
-      })
+      .set(values)
+      .where(and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId))),
+  );
+  if (unitsSold > 0) {
+    const soldLots = await db
+      .select({ id: investments.id, units: investments.units })
+      .from(investments)
       .where(eq(investments.soldFromId, vest.releasedInvestmentId));
+    for (const lot of soldLots) {
+      queue(
+        db
+          .update(investments)
+          .set({
+            investmentAmount: round(toNumber(lot.units) * unitPrice, AMOUNT_DECIMALS).toString(),
+          })
+          .where(eq(investments.id, lot.id)),
+      );
+    }
   }
   return vest.releasedInvestmentId;
 };
@@ -322,14 +336,14 @@ export const releaseRsuVest = (
   userId: string,
   input: { vestId: string; unitPrice: string; fxRateToInr: string; unitsWithheld: string },
 ) =>
-  db.transaction(async (tx) => {
-    const vest = await loadOwnedVest(tx, userId, input.vestId);
+  atomic(db, userId, async (queue) => {
+    const vest = await loadOwnedVest(db, userId, input.vestId);
     if (vest.isReleased) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'This vest is already released' });
     }
-    const grant = await loadOwnedGrant(tx, userId, vest.grantId);
+    const grant = await loadOwnedGrant(db, userId, vest.grantId);
     const vestUnits = toNumber(vest.units);
-    const releasedUnits = (await loadReleasedByGrant(tx, [grant.id])).get(grant.id)?.units ?? 0;
+    const releasedUnits = (await loadReleasedByGrant(db, [grant.id])).get(grant.id)?.units ?? 0;
     const unvestedUnits = round(toNumber(grant.units) - releasedUnits, PRICE_DECIMALS);
     const unitsWithheld = Number(input.unitsWithheld);
     const unitPrice = Number(input.unitPrice);
@@ -347,24 +361,27 @@ export const releaseRsuVest = (
     }
     const unitsReleased = round(vestUnits - unitsWithheld, PRICE_DECIMALS);
     const releasedInvestmentId = await syncReleasedLot(
-      tx,
+      db,
+      queue,
       userId,
       vest,
       grant,
       unitsReleased,
       unitPrice,
     );
-    await tx
-      .update(rsuVests)
-      .set({
-        isReleased: true,
-        unitPrice: input.unitPrice,
-        fxRateToInr: input.fxRateToInr,
-        unitsWithheld: input.unitsWithheld,
-        releasedInvestmentId,
-      })
-      .where(eq(rsuVests.id, vest.id));
-    return { releasedInvestmentId, unitsReleased };
+    queue(
+      db
+        .update(rsuVests)
+        .set({
+          isReleased: true,
+          unitPrice: input.unitPrice,
+          fxRateToInr: input.fxRateToInr,
+          unitsWithheld: input.unitsWithheld,
+          releasedInvestmentId,
+        })
+        .where(eq(rsuVests.id, vest.id)),
+    );
+    return () => ({ releasedInvestmentId, unitsReleased });
   });
 
 export const editRsuRelease = (
@@ -372,12 +389,12 @@ export const editRsuRelease = (
   userId: string,
   input: { vestId: string; unitPrice: string; fxRateToInr: string; unitsWithheld: string },
 ) =>
-  db.transaction(async (tx) => {
-    const vest = await loadOwnedVest(tx, userId, input.vestId);
+  atomic(db, userId, async (queue) => {
+    const vest = await loadOwnedVest(db, userId, input.vestId);
     if (!vest.isReleased) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'This vest is not released yet' });
     }
-    const grant = await loadOwnedGrant(tx, userId, vest.grantId);
+    const grant = await loadOwnedGrant(db, userId, vest.grantId);
     const vestUnits = toNumber(vest.units);
     const unitsWithheld = Number(input.unitsWithheld);
     if (unitsWithheld < 0 || unitsWithheld > vestUnits) {
@@ -388,23 +405,26 @@ export const editRsuRelease = (
     }
     const unitsReleased = round(vestUnits - unitsWithheld, PRICE_DECIMALS);
     const releasedInvestmentId = await syncReleasedLot(
-      tx,
+      db,
+      queue,
       userId,
       vest,
       grant,
       unitsReleased,
       Number(input.unitPrice),
     );
-    await tx
-      .update(rsuVests)
-      .set({
-        unitPrice: input.unitPrice,
-        fxRateToInr: input.fxRateToInr,
-        unitsWithheld: input.unitsWithheld,
-        releasedInvestmentId,
-      })
-      .where(eq(rsuVests.id, vest.id));
-    return { unitsReleased };
+    queue(
+      db
+        .update(rsuVests)
+        .set({
+          unitPrice: input.unitPrice,
+          fxRateToInr: input.fxRateToInr,
+          unitsWithheld: input.unitsWithheld,
+          releasedInvestmentId,
+        })
+        .where(eq(rsuVests.id, vest.id)),
+    );
+    return () => ({ unitsReleased });
   });
 
 export const editRsuVest = async (
@@ -440,34 +460,40 @@ export const assertNotRsuRelease = async (db: Database, userId: string, investme
 };
 
 export const undoRsuRelease = (db: Database, userId: string, vestId: string) =>
-  db.transaction(async (tx) => {
-    const vest = await loadOwnedVest(tx, userId, vestId);
+  atomic(db, userId, async (queue) => {
+    const vest = await loadOwnedVest(db, userId, vestId);
     if (!vest.isReleased) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'This vest is not released' });
     }
     if (
       vest.releasedInvestmentId !== null &&
-      (await loadSoldUnits(tx, vest.releasedInvestmentId)) > 0
+      (await loadSoldUnits(db, vest.releasedInvestmentId)) > 0
     ) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
         message: 'Shares from this release are sold. Delete the sale first',
       });
     }
-    await tx
-      .update(rsuVests)
-      .set({
-        isReleased: false,
-        unitPrice: null,
-        fxRateToInr: null,
-        unitsWithheld: null,
-        releasedInvestmentId: null,
-      })
-      .where(eq(rsuVests.id, vest.id));
+    queue(
+      db
+        .update(rsuVests)
+        .set({
+          isReleased: false,
+          unitPrice: null,
+          fxRateToInr: null,
+          unitsWithheld: null,
+          releasedInvestmentId: null,
+        })
+        .where(eq(rsuVests.id, vest.id)),
+    );
     if (vest.releasedInvestmentId !== null) {
-      await tx
-        .delete(investments)
-        .where(and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId)));
+      queue(
+        db
+          .delete(investments)
+          .where(
+            and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId)),
+          ),
+      );
     }
-    return { success: true };
+    return () => ({ success: true });
   });

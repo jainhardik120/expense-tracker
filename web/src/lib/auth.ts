@@ -7,6 +7,7 @@ import { createAuthMiddleware } from 'better-auth/api';
 import { admin, twoFactor, jwt } from 'better-auth/plugins';
 
 import * as schema from '@/db/auth-schema';
+import { authProvider } from '@/db/dialect';
 import ResetPasswordEmail from '@/emails/reset-password';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
@@ -78,7 +79,7 @@ export const auth = betterAuth({
     oauthPlugin,
   ],
   database: drizzleAdapter(db, {
-    provider: 'pg',
+    provider: authProvider,
     schema,
   }),
   session: {

@@ -1,5 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 
+import { insertionOrder } from '@/db/dialect';
+import { nameOrder } from '@/db/expressions';
 import { bankAccount, creditCardAccounts, friendsProfiles } from '@/db/schema';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
@@ -12,7 +14,7 @@ export const getAccounts = instrumentedFunction(
       .select()
       .from(bankAccount)
       .where(eq(bankAccount.userId, userId))
-      .orderBy(bankAccount.accountName),
+      .orderBy(nameOrder(bankAccount.accountName)),
 );
 
 export const getFriends = instrumentedFunction('getFriends', async (db: Database, userId: string) =>
@@ -20,7 +22,7 @@ export const getFriends = instrumentedFunction('getFriends', async (db: Database
     .select()
     .from(friendsProfiles)
     .where(eq(friendsProfiles.userId, userId))
-    .orderBy(friendsProfiles.name),
+    .orderBy(nameOrder(friendsProfiles.name)),
 );
 
 export const getFromAccount = (statement: Statement | SelfTransferStatement): string | null => {
@@ -108,6 +110,7 @@ export const getCreditCards = instrumentedFunction(
       })
       .from(creditCardAccounts)
       .innerJoin(bankAccount, eq(creditCardAccounts.accountId, bankAccount.id))
-      .where(eq(bankAccount.userId, userId));
+      .where(eq(bankAccount.userId, userId))
+      .orderBy(insertionOrder(creditCardAccounts));
   },
 );

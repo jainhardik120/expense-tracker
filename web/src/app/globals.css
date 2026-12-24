@@ -1,8 +1,8 @@
 @layer pdf-report-editor;
 
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "@helix-hq/pdf-report/editor.css" layer(pdf-report-editor);
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@helix-hq/pdf-report/editor.css' layer(pdf-report-editor);
 
 @custom-variant dark (&:is(.dark *));
 

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   and,
   asc,
@@ -13,7 +15,10 @@ import {
 } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { atomic } from '@/db/atomic';
 import { statementAttribute } from '@/db/attribute-sql';
+import { alias, insertionOrder } from '@/db/dialect';
+import { asText, totalOf } from '@/db/expressions';
 import {
   bankAccount,
   investments,
@@ -38,7 +43,7 @@ import {
   reconcileSalaryTdsForecast,
   type SalaryScheduleComponent,
 } from '@/lib/salary';
-import { lockStatementAttributes } from '@/server/helpers/emi';
+import { getStatementAttributes } from '@/server/helpers/emi';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import {
   createSalaryBonusSchema,
@@ -86,6 +91,16 @@ export const getSalaryPageData = instrumentedFunction(
   'getSalaryPageData',
   async (db: Database, userId: string, financialYearStart: number) => {
     const financialYear = getFinancialYearRange(financialYearStart);
+    const credit = alias(statements, 'credit');
+    const creditedAmount = db
+      .select({ total: totalOf(credit.amount) })
+      .from(credit)
+      .where(
+        and(
+          eq(credit.userId, salaryPayments.userId),
+          eq(sql`${credit.additionalAttributes}->>'salaryPaymentId'`, asText(salaryPayments.id)),
+        ),
+      );
     const [
       components,
       revisions,
@@ -101,7 +116,7 @@ export const getSalaryPageData = instrumentedFunction(
         .select()
         .from(salaryComponents)
         .where(eq(salaryComponents.userId, userId))
-        .orderBy(asc(salaryComponents.createdAt)),
+        .orderBy(asc(salaryComponents.createdAt), insertionOrder(salaryComponents)),
       db
         .select()
         .from(salaryRevisions)
@@ -115,15 +130,12 @@ export const getSalaryPageData = instrumentedFunction(
         })
         .from(salaryRevisionComponents)
         .innerJoin(salaryRevisions, eq(salaryRevisionComponents.revisionId, salaryRevisions.id))
-        .where(eq(salaryRevisions.userId, userId)),
+        .where(eq(salaryRevisions.userId, userId))
+        .orderBy(insertionOrder(salaryRevisionComponents)),
       db
         .select({
           ...getTableColumns(salaryPayments),
-          statementAmount: sql<string | null>`(
-          SELECT SUM(credit.amount) FROM ${statements} credit
-          WHERE credit.user_id = ${salaryPayments.userId}
-            AND credit.additional_attributes->>'salaryPaymentId' = ${salaryPayments.id}::text
-        )`,
+          statementAmount: sql<string | null>`(${creditedAmount})`,
         })
         .from(salaryPayments)
         .leftJoin(statements, eq(salaryPayments.statementId, statements.id))
@@ -143,7 +155,8 @@ export const getSalaryPageData = instrumentedFunction(
         })
         .from(salaryPaymentComponents)
         .innerJoin(salaryPayments, eq(salaryPaymentComponents.paymentId, salaryPayments.id))
-        .where(eq(salaryPayments.userId, userId)),
+        .where(eq(salaryPayments.userId, userId))
+        .orderBy(insertionOrder(salaryPaymentComponents)),
       db
         .select({
           id: salaryBonuses.id,
@@ -586,25 +599,31 @@ export const salaryRouter = createTRPCRouter({
     .input(createSalaryRevisionSchema)
     .mutation(async ({ ctx, input }) => {
       await validateRevisionComponents(ctx.db, ctx.user.id, input.components);
-      return ctx.db.transaction(async (tx) => {
-        const [revision] = await tx
-          .insert(salaryRevisions)
-          .values({
-            userId: ctx.user.id,
-            name: input.name,
-            effectiveFrom: input.effectiveFrom,
-            payDay: input.payDay,
-            payDateRule: input.payDateRule,
-          })
-          .returning();
-        await tx.insert(salaryRevisionComponents).values(
-          input.components.map((component) => ({
-            revisionId: revision.id,
-            componentId: component.componentId,
-            amount: component.amount,
-          })),
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const revisionId = randomUUID();
+        const revision = queue(
+          ctx.db
+            .insert(salaryRevisions)
+            .values({
+              id: revisionId,
+              userId: ctx.user.id,
+              name: input.name,
+              effectiveFrom: input.effectiveFrom,
+              payDay: input.payDay,
+              payDateRule: input.payDateRule,
+            })
+            .returning(),
         );
-        return revision;
+        queue(
+          ctx.db.insert(salaryRevisionComponents).values(
+            input.components.map((component) => ({
+              revisionId,
+              componentId: component.componentId,
+              amount: component.amount,
+            })),
+          ),
+        );
+        return () => revision.rows()[0];
       });
     }),
 
@@ -612,8 +631,8 @@ export const salaryRouter = createTRPCRouter({
     .input(updateSalaryRevisionSchema)
     .mutation(async ({ ctx, input }) => {
       await validateRevisionComponents(ctx.db, ctx.user.id, input.components);
-      return ctx.db.transaction(async (tx) => {
-        const existingRows = await tx
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const existingRows = await ctx.db
           .select({ effectiveFrom: salaryRevisions.effectiveFrom })
           .from(salaryRevisions)
           .where(and(eq(salaryRevisions.id, input.id), eq(salaryRevisions.userId, ctx.user.id)))
@@ -622,7 +641,7 @@ export const salaryRouter = createTRPCRouter({
         if (existing === undefined) {
           throw new Error('Salary revision not found');
         }
-        const linkedPayments = await tx
+        const linkedPayments = await ctx.db
           .select({ id: salaryPayments.id })
           .from(salaryPayments)
           .where(
@@ -637,31 +656,33 @@ export const salaryRouter = createTRPCRouter({
             'The effective date of a revision with linked salary payments cannot be changed.',
           );
         }
-        const revisionRows = await tx
-          .update(salaryRevisions)
-          .set({
-            name: input.name,
-            effectiveFrom: input.effectiveFrom,
-            payDay: input.payDay,
-            payDateRule: input.payDateRule,
-          })
-          .where(and(eq(salaryRevisions.id, input.id), eq(salaryRevisions.userId, ctx.user.id)))
-          .returning();
-        const revision = revisionRows.at(0);
-        if (revision === undefined) {
-          throw new Error('Salary revision not found');
-        }
-        await tx
-          .delete(salaryRevisionComponents)
-          .where(eq(salaryRevisionComponents.revisionId, input.id));
-        await tx.insert(salaryRevisionComponents).values(
-          input.components.map((component) => ({
-            revisionId: input.id,
-            componentId: component.componentId,
-            amount: component.amount,
-          })),
+        const revision = queue(
+          ctx.db
+            .update(salaryRevisions)
+            .set({
+              name: input.name,
+              effectiveFrom: input.effectiveFrom,
+              payDay: input.payDay,
+              payDateRule: input.payDateRule,
+            })
+            .where(and(eq(salaryRevisions.id, input.id), eq(salaryRevisions.userId, ctx.user.id)))
+            .returning(),
         );
-        return revision;
+        queue(
+          ctx.db
+            .delete(salaryRevisionComponents)
+            .where(eq(salaryRevisionComponents.revisionId, input.id)),
+        );
+        queue(
+          ctx.db.insert(salaryRevisionComponents).values(
+            input.components.map((component) => ({
+              revisionId: input.id,
+              componentId: component.componentId,
+              amount: component.amount,
+            })),
+          ),
+        );
+        return () => revision.rows()[0];
       });
     }),
 
@@ -743,8 +764,8 @@ export const salaryRouter = createTRPCRouter({
         throw new Error('Salary period not found or already linked');
       }
 
-      return ctx.db.transaction(async (tx) => {
-        const statement = await lockStatementAttributes(tx, ctx.user.id, input.statementId);
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const statement = await getStatementAttributes(ctx.db, ctx.user.id, input.statementId);
         const { attributes } = statement;
         if (
           attributes.recurringPaymentId !== undefined ||
@@ -753,56 +774,69 @@ export const salaryRouter = createTRPCRouter({
         ) {
           throw new Error('This statement is already linked');
         }
-        const [payment] = await tx
-          .insert(salaryPayments)
-          .values({
-            userId: ctx.user.id,
-            revisionId: input.revisionId,
-            statementId: input.statementId,
-            periodStart: candidate.periodStart,
-            paymentDate: statement.createdAt,
-            daysPaid: candidate.daysPaid,
-            daysInPeriod: candidate.daysInPeriod,
-          })
-          .returning();
-        await tx.insert(salaryPaymentComponents).values(
-          candidate.components.map((component) => ({
-            paymentId: payment.id,
-            componentId: component.componentId,
-            bonusId: 'bonusId' in component ? (component.bonusId ?? null) : null,
-            name: component.name,
-            kind: component.kind,
-            classification: component.classification,
-            affectsTaxableIncome: component.affectsTaxableIncome,
-            amount: String(component.amount),
-          })),
+        const paymentId = randomUUID();
+        const payment = queue(
+          ctx.db
+            .insert(salaryPayments)
+            .values({
+              id: paymentId,
+              userId: ctx.user.id,
+              revisionId: input.revisionId,
+              statementId: input.statementId,
+              periodStart: candidate.periodStart,
+              paymentDate: statement.createdAt,
+              daysPaid: candidate.daysPaid,
+              daysInPeriod: candidate.daysInPeriod,
+            })
+            .returning(),
+        );
+        queue(
+          ctx.db.insert(salaryPaymentComponents).values(
+            candidate.components.map((component) => ({
+              paymentId,
+              componentId: component.componentId,
+              bonusId: 'bonusId' in component ? (component.bonusId ?? null) : null,
+              name: component.name,
+              kind: component.kind,
+              classification: component.classification,
+              affectsTaxableIncome: component.affectsTaxableIncome,
+              amount: String(component.amount),
+            })),
+          ),
         );
         for (const component of candidate.components) {
           if ('bonusId' in component && component.bonusId !== null) {
-            await tx
-              .update(salaryBonuses)
-              .set({ actualAmount: String(component.amount) })
-              .where(
-                and(eq(salaryBonuses.id, component.bonusId), eq(salaryBonuses.userId, ctx.user.id)),
-              );
+            queue(
+              ctx.db
+                .update(salaryBonuses)
+                .set({ actualAmount: String(component.amount) })
+                .where(
+                  and(
+                    eq(salaryBonuses.id, component.bonusId),
+                    eq(salaryBonuses.userId, ctx.user.id),
+                  ),
+                ),
+            );
           }
         }
-        await tx
-          .update(statements)
-          .set({
-            additionalAttributes: { ...attributes, salaryPaymentId: payment.id },
-            taxableAmount: null,
-          })
-          .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id)));
-        return payment;
+        queue(
+          ctx.db
+            .update(statements)
+            .set({
+              additionalAttributes: { ...attributes, salaryPaymentId: paymentId },
+              taxableAmount: null,
+            })
+            .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id))),
+        );
+        return () => payment.rows()[0];
       });
     }),
 
   addStatementToPayment: protectedProcedure
     .input(z.object({ statementId: z.uuidv4(), paymentId: z.uuidv4() }))
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (tx) => {
-        const statement = await lockStatementAttributes(tx, ctx.user.id, input.statementId);
+      atomic(ctx.db, ctx.user.id, async (queue) => {
+        const statement = await getStatementAttributes(ctx.db, ctx.user.id, input.statementId);
         const { attributes } = statement;
         if (
           attributes.recurringPaymentId !== undefined ||
@@ -811,7 +845,7 @@ export const salaryRouter = createTRPCRouter({
         ) {
           throw new Error('This statement is already linked');
         }
-        const payments = await tx
+        const payments = await ctx.db
           .select({ id: salaryPayments.id })
           .from(salaryPayments)
           .where(
@@ -821,29 +855,31 @@ export const salaryRouter = createTRPCRouter({
         if (payments.length === 0) {
           throw new Error('Salary payment not found or access denied');
         }
-        await tx
-          .update(statements)
-          .set({
-            additionalAttributes: { ...attributes, salaryPaymentId: input.paymentId },
-            taxableAmount: null,
-          })
-          .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id)));
-        return { success: true };
+        queue(
+          ctx.db
+            .update(statements)
+            .set({
+              additionalAttributes: { ...attributes, salaryPaymentId: input.paymentId },
+              taxableAmount: null,
+            })
+            .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id))),
+        );
+        return () => ({ success: true });
       }),
     ),
 
   unlinkStatement: protectedProcedure
     .input(z.object({ statementId: z.uuidv4() }))
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (tx) => {
-        const statement = await lockStatementAttributes(tx, ctx.user.id, input.statementId);
+      atomic(ctx.db, ctx.user.id, async (queue) => {
+        const statement = await getStatementAttributes(ctx.db, ctx.user.id, input.statementId);
         const { attributes } = statement;
         const paymentId = attributes.salaryPaymentId;
         if (typeof paymentId !== 'string') {
           throw new Error('Statement is not linked to a salary payment');
         }
         const { salaryPaymentId: _removed, ...remainingAttributes } = attributes;
-        const otherCredits = await tx
+        const otherCredits = await ctx.db
           .select({ id: statements.id, createdAt: statements.createdAt })
           .from(statements)
           .where(
@@ -856,23 +892,27 @@ export const salaryRouter = createTRPCRouter({
           .orderBy(asc(statements.createdAt));
         const remaining = otherCredits.at(0);
         if (remaining !== undefined) {
-          await tx
-            .update(salaryPayments)
-            .set({ statementId: remaining.id, paymentDate: remaining.createdAt })
-            .where(
-              and(
-                eq(salaryPayments.id, paymentId),
-                eq(salaryPayments.userId, ctx.user.id),
-                eq(salaryPayments.statementId, input.statementId),
+          queue(
+            ctx.db
+              .update(salaryPayments)
+              .set({ statementId: remaining.id, paymentDate: remaining.createdAt })
+              .where(
+                and(
+                  eq(salaryPayments.id, paymentId),
+                  eq(salaryPayments.userId, ctx.user.id),
+                  eq(salaryPayments.statementId, input.statementId),
+                ),
               ),
-            );
-          await tx
-            .update(statements)
-            .set({ additionalAttributes: remainingAttributes })
-            .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id)));
-          return { success: true };
+          );
+          queue(
+            ctx.db
+              .update(statements)
+              .set({ additionalAttributes: remainingAttributes })
+              .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id))),
+          );
+          return () => ({ success: true });
         }
-        const linkedBonusLines = await tx
+        const linkedBonusLines = await ctx.db
           .select({ bonusId: salaryPaymentComponents.bonusId })
           .from(salaryPaymentComponents)
           .innerJoin(salaryPayments, eq(salaryPaymentComponents.paymentId, salaryPayments.id))
@@ -881,19 +921,27 @@ export const salaryRouter = createTRPCRouter({
           line.bonusId === null ? [] : [line.bonusId],
         );
         if (bonusIds.length > 0) {
-          await tx
-            .update(salaryBonuses)
-            .set({ actualAmount: null })
-            .where(and(eq(salaryBonuses.userId, ctx.user.id), inArray(salaryBonuses.id, bonusIds)));
+          queue(
+            ctx.db
+              .update(salaryBonuses)
+              .set({ actualAmount: null })
+              .where(
+                and(eq(salaryBonuses.userId, ctx.user.id), inArray(salaryBonuses.id, bonusIds)),
+              ),
+          );
         }
-        await tx
-          .delete(salaryPayments)
-          .where(and(eq(salaryPayments.id, paymentId), eq(salaryPayments.userId, ctx.user.id)));
-        await tx
-          .update(statements)
-          .set({ additionalAttributes: remainingAttributes })
-          .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id)));
-        return { success: true };
+        queue(
+          ctx.db
+            .delete(salaryPayments)
+            .where(and(eq(salaryPayments.id, paymentId), eq(salaryPayments.userId, ctx.user.id))),
+        );
+        queue(
+          ctx.db
+            .update(statements)
+            .set({ additionalAttributes: remainingAttributes })
+            .where(and(eq(statements.id, input.statementId), eq(statements.userId, ctx.user.id))),
+        );
+        return () => ({ success: true });
       }),
     ),
 
@@ -937,8 +985,8 @@ export const salaryRouter = createTRPCRouter({
         }
       }
 
-      return ctx.db.transaction(async (tx) => {
-        const oldBonusRows = await tx
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const oldBonusRows = await ctx.db
           .select({ bonusId: salaryPaymentComponents.bonusId })
           .from(salaryPaymentComponents)
           .where(eq(salaryPaymentComponents.paymentId, input.paymentId));
@@ -946,42 +994,52 @@ export const salaryRouter = createTRPCRouter({
           line.bonusId === null ? [] : [line.bonusId],
         );
         if (oldBonusIds.length > 0) {
-          await tx
-            .update(salaryBonuses)
-            .set({ actualAmount: null })
-            .where(
-              and(eq(salaryBonuses.userId, ctx.user.id), inArray(salaryBonuses.id, oldBonusIds)),
-            );
+          queue(
+            ctx.db
+              .update(salaryBonuses)
+              .set({ actualAmount: null })
+              .where(
+                and(eq(salaryBonuses.userId, ctx.user.id), inArray(salaryBonuses.id, oldBonusIds)),
+              ),
+          );
         }
-        await tx
-          .update(salaryPayments)
-          .set({
-            paymentDate: input.paymentDate,
-            daysPaid: input.daysPaid,
-            daysInPeriod: input.daysInPeriod,
-            notes: input.notes,
-          })
-          .where(eq(salaryPayments.id, input.paymentId));
-        await tx
-          .delete(salaryPaymentComponents)
-          .where(eq(salaryPaymentComponents.paymentId, input.paymentId));
-        await tx.insert(salaryPaymentComponents).values(
-          input.lines.map((line) => ({
-            paymentId: input.paymentId,
-            ...line,
-          })),
+        queue(
+          ctx.db
+            .update(salaryPayments)
+            .set({
+              paymentDate: input.paymentDate,
+              daysPaid: input.daysPaid,
+              daysInPeriod: input.daysInPeriod,
+              notes: input.notes,
+            })
+            .where(eq(salaryPayments.id, input.paymentId)),
+        );
+        queue(
+          ctx.db
+            .delete(salaryPaymentComponents)
+            .where(eq(salaryPaymentComponents.paymentId, input.paymentId)),
+        );
+        queue(
+          ctx.db.insert(salaryPaymentComponents).values(
+            input.lines.map((line) => ({
+              paymentId: input.paymentId,
+              ...line,
+            })),
+          ),
         );
         for (const line of input.lines) {
           if (line.bonusId !== null) {
-            await tx
-              .update(salaryBonuses)
-              .set({ actualAmount: line.amount })
-              .where(
-                and(eq(salaryBonuses.id, line.bonusId), eq(salaryBonuses.userId, ctx.user.id)),
-              );
+            queue(
+              ctx.db
+                .update(salaryBonuses)
+                .set({ actualAmount: line.amount })
+                .where(
+                  and(eq(salaryBonuses.id, line.bonusId), eq(salaryBonuses.userId, ctx.user.id)),
+                ),
+            );
           }
         }
-        return { success: true };
+        return () => ({ success: true });
       });
     }),
 });

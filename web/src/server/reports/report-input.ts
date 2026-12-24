@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, getTableColumns, gte, lt, sql, sum } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gte, isNotNull, lt } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { accountMovement, orZero, totalOf } from '@/db/expressions';
 import {
   bankAccount,
   friendsProfiles,
@@ -125,66 +126,78 @@ export const buildReportInput = instrumentedFunction(
     const owedByStatement = db
       .select({
         statementId: splits.statementId,
-        owed: sum(splits.amount).as('owed'),
+        owed: totalOf(splits.amount).as('owed'),
       })
       .from(splits)
       .where(eq(splits.userId, userId))
       .groupBy(splits.statementId)
       .as('owed_by_statement');
 
-    const [accountRows, friendRows, statementRows, selfTransferRows, investmentRows, [prior]] =
-      await Promise.all([
-        db.select().from(bankAccount).where(eq(bankAccount.userId, userId)),
-        db.select().from(friendsProfiles).where(eq(friendsProfiles.userId, userId)),
-        db
-          .select({
-            ...getTableColumns(statements),
-            owed: sql<string | null>`${owedByStatement.owed}`,
-          })
-          .from(statements)
-          .leftJoin(owedByStatement, eq(owedByStatement.statementId, statements.id))
-          .where(
-            and(
-              eq(statements.userId, userId),
-              gte(statements.createdAt, spanStart),
-              lt(statements.createdAt, spanEnd),
-            ),
-          )
-          .orderBy(asc(statements.createdAt), desc(statements.id)),
-        db
-          .select()
-          .from(selfTransferStatements)
-          .where(
-            and(
-              eq(selfTransferStatements.userId, userId),
-              gte(selfTransferStatements.createdAt, spanStart),
-              lt(selfTransferStatements.createdAt, spanEnd),
-            ),
-          )
-          .orderBy(asc(selfTransferStatements.createdAt)),
-        db
-          .select()
-          .from(investments)
-          .where(
-            and(
-              eq(investments.userId, userId),
-              gte(investments.investmentDate, spanStart),
-              lt(investments.investmentDate, spanEnd),
-            ),
-          )
-          .orderBy(asc(investments.investmentDate)),
-        db
-          .select({
-            accountSide: sql<string>`coalesce(sum(case when ${statements.accountId} is null then 0 when ${statements.statementKind} = 'expense' then -${statements.amount} else ${statements.amount} end), 0)`,
-            friendSide: sql<string>`coalesce(sum(case when ${statements.friendId} is null then 0 else ${statements.amount} end), 0)`,
-            splitSide: sql<string>`coalesce((
-            select sum(p.amount) from splits p join statements s on s.id = p.statement_id
-            where p.user_id = ${userId} and s.user_id = ${userId} and s.created_at < ${spanStart}
-          ), 0)`,
-          })
-          .from(statements)
-          .where(and(eq(statements.userId, userId), lt(statements.createdAt, spanStart))),
-      ]);
+    const beforeSpan = and(eq(statements.userId, userId), lt(statements.createdAt, spanStart));
+
+    const [
+      accountRows,
+      friendRows,
+      statementRows,
+      selfTransferRows,
+      investmentRows,
+      [accountSide],
+      [friendSide],
+      [splitSide],
+    ] = await Promise.all([
+      db.select().from(bankAccount).where(eq(bankAccount.userId, userId)),
+      db.select().from(friendsProfiles).where(eq(friendsProfiles.userId, userId)),
+      db
+        .select({
+          ...getTableColumns(statements),
+          owed: orZero(owedByStatement.owed),
+        })
+        .from(statements)
+        .leftJoin(owedByStatement, eq(owedByStatement.statementId, statements.id))
+        .where(
+          and(
+            eq(statements.userId, userId),
+            gte(statements.createdAt, spanStart),
+            lt(statements.createdAt, spanEnd),
+          ),
+        )
+        .orderBy(asc(statements.createdAt), desc(statements.id)),
+      db
+        .select()
+        .from(selfTransferStatements)
+        .where(
+          and(
+            eq(selfTransferStatements.userId, userId),
+            gte(selfTransferStatements.createdAt, spanStart),
+            lt(selfTransferStatements.createdAt, spanEnd),
+          ),
+        )
+        .orderBy(asc(selfTransferStatements.createdAt)),
+      db
+        .select()
+        .from(investments)
+        .where(
+          and(
+            eq(investments.userId, userId),
+            gte(investments.investmentDate, spanStart),
+            lt(investments.investmentDate, spanEnd),
+          ),
+        )
+        .orderBy(asc(investments.investmentDate)),
+      db
+        .select({ total: totalOf(accountMovement) })
+        .from(statements)
+        .where(and(beforeSpan, isNotNull(statements.accountId))),
+      db
+        .select({ total: totalOf(statements.amount) })
+        .from(statements)
+        .where(and(beforeSpan, isNotNull(statements.friendId))),
+      db
+        .select({ total: totalOf(splits.amount) })
+        .from(splits)
+        .innerJoin(statements, eq(statements.id, splits.statementId))
+        .where(and(eq(splits.userId, userId), beforeSpan)),
+    ]);
 
     const accountName = new Map(accountRows.map((row) => [row.id, row.accountName]));
     const friendName = new Map(friendRows.map((row) => [row.id, row.name]));
@@ -193,9 +206,6 @@ export const buildReportInput = instrumentedFunction(
       (total, row) => total + parseFloatSafe(row.startingBalance),
       0,
     );
-    const accountSide = Number(prior.accountSide);
-    const friendSide = Number(prior.friendSide);
-    const priorSplitTotal = Number(prior.splitSide);
 
     return {
       generatedAt: localWallClock(new Date(), timezone),
@@ -210,7 +220,7 @@ export const buildReportInput = instrumentedFunction(
         account: row.accountId === null ? '' : (accountName.get(row.accountId) ?? ''),
         friend: row.friendId === null ? '' : (friendName.get(row.friendId) ?? ''),
         tags: row.tags,
-        splitAmount: Number(row.owed ?? 0),
+        splitAmount: row.owed,
       })),
       selfTransfers: selfTransferRows.map((row) => ({
         periodIndex: periodIndexFor(row.createdAt, periodStarts),
@@ -231,8 +241,8 @@ export const buildReportInput = instrumentedFunction(
         startingBalance: parseFloatSafe(row.startingBalance),
       })),
       friends: friendRows.map((row) => ({ name: row.name })),
-      openingAccountsBalance: startingTotal + accountSide,
-      openingFriendsBalance: friendSide - priorSplitTotal,
+      openingAccountsBalance: startingTotal + accountSide.total,
+      openingFriendsBalance: friendSide.total - splitSide.total,
     };
   },
 );

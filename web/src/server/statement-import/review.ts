@@ -1,6 +1,7 @@
 import { fromZonedTime } from 'date-fns-tz';
-import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, lt, ne, or } from 'drizzle-orm';
 
+import { alias, localDay } from '@/db/dialect';
 import { type statementKinds } from '@/db/enums';
 import {
   bankAccount,
@@ -15,6 +16,7 @@ import {
 } from '@/db/schema';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
+import { balanceOfAccount } from '@/server/helpers/account-movements';
 
 import { addDays } from './ingest';
 import {
@@ -196,8 +198,8 @@ export const loadLedger = async (
 ): Promise<ReviewLedgerRow[]> => {
   const from = localMidnight(range.start, timeZone);
   const until = localMidnight(addDays(range.end, 1), timeZone);
-  const day = (column: typeof statements.createdAt | typeof selfTransferStatements.createdAt) =>
-    sql<string>`to_char((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}, 'YYYY-MM-DD')`;
+  const fromAccount = alias(bankAccount, 'from_account');
+  const toAccount = alias(bankAccount, 'to_account');
   const [statementRows, transferRows] = await Promise.all([
     db
       .select({
@@ -206,7 +208,7 @@ export const loadLedger = async (
         amount: statements.amount,
         category: statements.category,
         tags: statements.tags,
-        date: day(statements.createdAt),
+        date: localDay(statements.createdAt, timeZone),
       })
       .from(statements)
       .where(
@@ -223,15 +225,20 @@ export const loadLedger = async (
         amount: selfTransferStatements.amount,
         fromAccountId: selfTransferStatements.fromAccountId,
         toAccountId: selfTransferStatements.toAccountId,
-        fromName: sql<string>`(SELECT account_name FROM bank_account WHERE id = ${selfTransferStatements.fromAccountId})`,
-        toName: sql<string>`(SELECT account_name FROM bank_account WHERE id = ${selfTransferStatements.toAccountId})`,
-        date: day(selfTransferStatements.createdAt),
+        fromName: fromAccount.accountName,
+        toName: toAccount.accountName,
+        date: localDay(selfTransferStatements.createdAt, timeZone),
       })
       .from(selfTransferStatements)
+      .innerJoin(fromAccount, eq(fromAccount.id, selfTransferStatements.fromAccountId))
+      .innerJoin(toAccount, eq(toAccount.id, selfTransferStatements.toAccountId))
       .where(
         and(
           eq(selfTransferStatements.userId, userId),
-          sql`(${selfTransferStatements.fromAccountId} = ${accountId} OR ${selfTransferStatements.toAccountId} = ${accountId})`,
+          or(
+            eq(selfTransferStatements.fromAccountId, accountId),
+            eq(selfTransferStatements.toAccountId, accountId),
+          ),
           gte(selfTransferStatements.createdAt, from),
           lt(selfTransferStatements.createdAt, until),
         ),
@@ -308,25 +315,17 @@ const reconcileRecord = (record: ImportRecord, ledger: ReviewLedgerRow[], claime
 
 const appBalanceBefore = async (
   db: Database,
+  userId: string,
   accountId: string,
   instant: Date,
 ): Promise<number> => {
-  const result = await db.execute<{ balance: string }>(sql`
-    SELECT b.starting_balance
-      + COALESCE((
-          SELECT SUM(CASE WHEN s."statementKind" = 'expense' THEN -s.amount ELSE s.amount END)
-          FROM statements s
-          WHERE s.account_id = b.id AND s.created_at < ${instant}
-        ), 0)
-      + COALESCE((
-          SELECT SUM(CASE WHEN t.to_account_id = b.id THEN t.amount ELSE -t.amount END)
-          FROM self_transfer_statements t
-          WHERE (t.from_account_id = b.id OR t.to_account_id = b.id) AND t.created_at < ${instant}
-        ), 0) AS balance
-    FROM bank_account b
-    WHERE b.id = ${accountId}
-  `);
-  return Number(result.rows.at(0)?.balance ?? 0);
+  const accounts = await db
+    .select({
+      balance: balanceOfAccount(db, userId, bankAccount.id, (createdAt) => lt(createdAt, instant)),
+    })
+    .from(bankAccount)
+    .where(eq(bankAccount.id, accountId));
+  return accounts.at(0)?.balance ?? 0;
 };
 
 type CategoryHint = { category: string; tags: string[] };
@@ -453,7 +452,7 @@ const usualCounterparty = async (
         ),
       )
       .groupBy(selfTransferStatements.fromAccountId)
-      .orderBy(desc(sql`count(*)`))
+      .orderBy(desc(count()))
       .limit(1);
     return sources.at(0)?.accountId ?? null;
   }
@@ -471,7 +470,7 @@ const usualCounterparty = async (
       ),
     )
     .groupBy(selfTransferStatements.toAccountId)
-    .orderBy(desc(sql`count(*)`))
+    .orderBy(desc(count()))
     .limit(1);
   return cards.at(0)?.accountId ?? null;
 };
@@ -486,7 +485,7 @@ const pendingSmsNear = async (
     .select({
       id: smsNotifications.id,
       amount: smsNotifications.amount,
-      date: sql<string>`to_char((${smsNotifications.createdAt} AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}, 'YYYY-MM-DD')`,
+      date: localDay(smsNotifications.createdAt, timeZone),
     })
     .from(smsNotifications)
     .where(
@@ -773,9 +772,10 @@ export const getImportReview = instrumentedFunction(
         categoryHistory(db, userId, { rows: record.rows, ledger, result }),
         usualCounterparty(db, userId, record.accountId, kind),
         pendingSmsNear(db, userId, { start: record.periodStart, end: record.periodEnd }, timeZone),
-        appBalanceBefore(db, record.accountId, localMidnight(record.periodStart, timeZone)),
+        appBalanceBefore(db, userId, record.accountId, localMidnight(record.periodStart, timeZone)),
         appBalanceBefore(
           db,
+          userId,
           record.accountId,
           localMidnight(addDays(record.periodEnd, 1), timeZone),
         ),

@@ -1,7 +1,32 @@
 import { TRPCError } from '@trpc/server';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { formatInTimeZone } from 'date-fns-tz';
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 
-import { accountInterestRates, bankAccount, creditCardAccounts, statements } from '@/db/schema';
+import { atomic } from '@/db/atomic';
+import { statementAttribute } from '@/db/attribute-sql';
+import { expandList, localDay } from '@/db/dialect';
+import { accountMovement, lowerCased, nameOrder, totalOf } from '@/db/expressions';
+import {
+  accountInterestRates,
+  bankAccount,
+  creditCardAccounts,
+  investmentPayments,
+  selfTransferStatements,
+  statements,
+} from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
 import {
@@ -19,28 +44,76 @@ export type InterestAccount = {
   rows: InterestRow[];
 };
 
-const interestCreditFilter = sql`(
-  ${statements.additionalAttributes} ? 'interestPeriodStart'
-  OR (
-    (lower(${statements.category}) = 'interest'
-      OR EXISTS (SELECT 1 FROM unnest(${statements.tags}) AS tag WHERE lower(tag) = 'interest'))
-    AND NOT EXISTS (
-      SELECT 1 FROM investment_payments payment WHERE payment.statement_id = ${statements.id}
-    )
-  )
-)`;
+const interestCreditFilter = (db: Database) => {
+  const tag = expandList(statements.tags, 'tag');
+  return or(
+    isNotNull(statementAttribute('interestPeriodStart')),
+    and(
+      or(
+        eq(lowerCased(statements.category), 'interest'),
+        exists(
+          db
+            .select({ tag: tag.value })
+            .from(tag.from)
+            .where(eq(lowerCased(tag.value), 'interest')),
+        ),
+      ),
+      notExists(
+        db
+          .select({ id: investmentPayments.id })
+          .from(investmentPayments)
+          .where(eq(investmentPayments.statementId, statements.id)),
+      ),
+    ),
+  );
+};
 
-const ISO_DAY_LENGTH = 10;
+type DayMovement = { accountId: string | null; day: string; amount: number };
 
-const nowUtc = sql`now() AT TIME ZONE 'UTC'`;
-
-const localDay = (column: unknown, timeZone: string) =>
-  sql<string>`((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone})::date::text`;
+const dailyMovements = async (
+  db: Database,
+  userId: string,
+  accountIds: string[],
+  timeZone: string,
+): Promise<DayMovement[]> => {
+  if (accountIds.length === 0) {
+    return [];
+  }
+  const day = sql`${sql.identifier('day')}`;
+  const transfersThrough = (
+    accountColumn:
+      typeof selfTransferStatements.fromAccountId | typeof selfTransferStatements.toAccountId,
+    amount: SQL,
+  ) =>
+    db
+      .select({
+        accountId: accountColumn,
+        day: localDay(selfTransferStatements.createdAt, timeZone).as('day'),
+        amount: totalOf(amount),
+      })
+      .from(selfTransferStatements)
+      .where(and(eq(selfTransferStatements.userId, userId), inArray(accountColumn, accountIds)))
+      .groupBy(accountColumn, day);
+  const [direct, incoming, outgoing] = await Promise.all([
+    db
+      .select({
+        accountId: statements.accountId,
+        day: localDay(statements.createdAt, timeZone).as('day'),
+        amount: totalOf(accountMovement),
+      })
+      .from(statements)
+      .where(and(eq(statements.userId, userId), inArray(statements.accountId, accountIds)))
+      .groupBy(statements.accountId, day),
+    transfersThrough(selfTransferStatements.toAccountId, sql`${selfTransferStatements.amount}`),
+    transfersThrough(selfTransferStatements.fromAccountId, sql`-${selfTransferStatements.amount}`),
+  ]);
+  return [...direct, ...incoming, ...outgoing];
+};
 
 export const getInterestOverview = instrumentedFunction(
   'getInterestOverview',
   async (db: Database, userId: string, timeZone: string): Promise<InterestAccount[]> => {
-    const [accounts, rates, credits, today] = await Promise.all([
+    const [accounts, rates, credits] = await Promise.all([
       db
         .select({
           id: bankAccount.id,
@@ -50,7 +123,7 @@ export const getInterestOverview = instrumentedFunction(
         .from(bankAccount)
         .leftJoin(creditCardAccounts, eq(creditCardAccounts.accountId, bankAccount.id))
         .where(and(eq(bankAccount.userId, userId), isNull(creditCardAccounts.id)))
-        .orderBy(asc(bankAccount.accountName)),
+        .orderBy(nameOrder(bankAccount.accountName)),
       db
         .select()
         .from(accountInterestRates)
@@ -63,54 +136,32 @@ export const getInterestOverview = instrumentedFunction(
           amount: statements.amount,
           taxableAmount: statements.taxableAmount,
           creditedOn: localDay(statements.createdAt, timeZone),
-          periodStart: sql<
-            string | null
-          >`${statements.additionalAttributes}->>'interestPeriodStart'`,
-          periodEnd: sql<string | null>`${statements.additionalAttributes}->>'interestPeriodEnd'`,
+          periodStart: statementAttribute('interestPeriodStart'),
+          periodEnd: statementAttribute('interestPeriodEnd'),
         })
         .from(statements)
         .where(
           and(
             eq(statements.userId, userId),
             eq(statements.statementKind, 'outside_transaction'),
-            sql`${statements.amount} > 0`,
-            interestCreditFilter,
+            gt(statements.amount, '0'),
+            interestCreditFilter(db),
           ),
         ),
-      db.execute<{ today: string }>(sql`SELECT ${localDay(nowUtc, timeZone)} AS today`),
     ]);
 
-    const todayDay = today.rows[0]?.today ?? new Date().toISOString().slice(0, ISO_DAY_LENGTH);
+    const todayDay = formatInTimeZone(new Date(), timeZone, 'yyyy-MM-dd');
     const tracked = accounts.filter(
       (account) =>
         rates.some((rate) => rate.accountId === account.id) ||
         credits.some((credit) => credit.accountId === account.id),
     );
-    const trackedIds = tracked.map((account) => account.id);
-    const idList = sql.join(
-      trackedIds.map((id) => sql`${id}::uuid`),
-      sql`, `,
+    const movements = await dailyMovements(
+      db,
+      userId,
+      tracked.map((account) => account.id),
+      timeZone,
     );
-    const movements =
-      trackedIds.length === 0
-        ? { rows: [] }
-        : await db.execute<{ account_id: string; day: string; amount: string }>(sql`
-            SELECT account_id, day, SUM(amount)::text AS amount FROM (
-              SELECT s.account_id, ${localDay(sql`s.created_at`, timeZone)} AS day,
-                     CASE WHEN s."statementKind" = 'expense' THEN -s.amount ELSE s.amount END AS amount
-              FROM statements s
-              WHERE s.user_id = ${userId} AND s.account_id IN (${idList})
-              UNION ALL
-              SELECT t.to_account_id, ${localDay(sql`t.created_at`, timeZone)}, t.amount
-              FROM self_transfer_statements t
-              WHERE t.user_id = ${userId} AND t.to_account_id IN (${idList})
-              UNION ALL
-              SELECT t.from_account_id, ${localDay(sql`t.created_at`, timeZone)}, -t.amount
-              FROM self_transfer_statements t
-              WHERE t.user_id = ${userId} AND t.from_account_id IN (${idList})
-            ) movement
-            GROUP BY account_id, day
-          `);
 
     return accounts.map((account) => {
       const accountRates = rates
@@ -134,9 +185,9 @@ export const getInterestOverview = instrumentedFunction(
         }));
       const balanceOn = createBalanceLookup(
         Number(account.startingBalance),
-        movements.rows
-          .filter((row) => row.account_id === account.id)
-          .map((row) => ({ day: row.day, amount: Number(row.amount) })),
+        movements
+          .filter((row) => row.accountId === account.id)
+          .map((row) => ({ day: row.day, amount: row.amount })),
       );
       return {
         accountId: account.id,
@@ -191,36 +242,39 @@ export const setInterestPeriods = async (
   entries: { statementId: string; period: InterestPeriod | null }[],
 ) => {
   const statementIds = entries.map((entry) => entry.statementId);
-  const owned = await db
-    .select({ id: statements.id })
-    .from(statements)
-    .where(
-      and(
-        eq(statements.userId, userId),
-        inArray(statements.id, statementIds),
-        eq(statements.statementKind, 'outside_transaction'),
-        sql`${statements.amount} > 0`,
-      ),
-    );
-  if (owned.length !== new Set(statementIds).size) {
-    throw new TRPCError({
-      code: 'BAD_REQUEST',
-      message: 'Only incoming outside transactions can be marked as interest',
-    });
-  }
-  await db.transaction(async (tx) => {
-    for (const entry of entries) {
-      const attributes =
-        entry.period === null
-          ? sql`${statements.additionalAttributes} - 'interestPeriodStart' - 'interestPeriodEnd'`
-          : sql`${statements.additionalAttributes} || ${JSON.stringify({
-              interestPeriodStart: entry.period.start,
-              interestPeriodEnd: entry.period.end,
-            })}::jsonb`;
-      await tx
-        .update(statements)
-        .set({ additionalAttributes: attributes })
-        .where(and(eq(statements.userId, userId), eq(statements.id, entry.statementId)));
+  await atomic(db, userId, async (queue) => {
+    const owned = await db
+      .select({ id: statements.id, attributes: statements.additionalAttributes })
+      .from(statements)
+      .where(
+        and(
+          eq(statements.userId, userId),
+          inArray(statements.id, statementIds),
+          eq(statements.statementKind, 'outside_transaction'),
+          gt(statements.amount, '0'),
+        ),
+      );
+    if (owned.length !== new Set(statementIds).size) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'Only incoming outside transactions can be marked as interest',
+      });
     }
+    const attributesById = new Map(owned.map((row) => [row.id, row.attributes]));
+    for (const { statementId, period } of entries) {
+      queue(
+        db
+          .update(statements)
+          .set({
+            additionalAttributes: {
+              ...attributesById.get(statementId),
+              interestPeriodStart: period?.start,
+              interestPeriodEnd: period?.end,
+            },
+          })
+          .where(and(eq(statements.userId, userId), eq(statements.id, statementId))),
+      );
+    }
+    return () => undefined;
   });
 };

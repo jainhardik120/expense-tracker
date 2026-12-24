@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
+
 import { toZonedTime } from 'date-fns-tz';
 import { and, asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { atomic } from '@/db/atomic';
+import { runTogether } from '@/db/dialect';
 import { budgetIncomeLines, budgetLines, budgetYears } from '@/db/schema';
 import { cycleAllowance, monthsBetween, project } from '@/lib/budget-projection';
 import {
@@ -42,30 +46,21 @@ import {
 
 const YEAR_NOT_FOUND = 'Budget year not found';
 
-const selectOwnedYear = (db: Database, userId: string, budgetYearId: string) =>
-  db
+const assertOwnedYear = async (db: Database, userId: string, budgetYearId: string) => {
+  const years = await db
     .select()
     .from(budgetYears)
-    .where(and(eq(budgetYears.id, budgetYearId), eq(budgetYears.userId, userId)))
-    .$dynamic();
-
-const requireYear = <T>(rows: T[]): T => {
-  if (rows.length === 0) {
+    .where(and(eq(budgetYears.id, budgetYearId), eq(budgetYears.userId, userId)));
+  if (years.length === 0) {
     throw new Error(YEAR_NOT_FOUND);
   }
-  return rows[0];
+  return years[0];
 };
-
-const assertOwnedYear = async (db: Database, userId: string, budgetYearId: string) =>
-  requireYear(await selectOwnedYear(db, userId, budgetYearId));
-
-const lockOwnedYear = async (db: Database, userId: string, budgetYearId: string) =>
-  requireYear(await selectOwnedYear(db, userId, budgetYearId).for('update'));
 
 type YearLineTable = typeof budgetLines | typeof budgetIncomeLines;
 
-const nextLinePosition = async (tx: Database, table: YearLineTable, budgetYearId: string) => {
-  const [{ last }] = await tx
+const nextLinePosition = async (db: Database, table: YearLineTable, budgetYearId: string) => {
+  const [{ last }] = await db
     .select({ last: max(table.position) })
     .from(table)
     .where(eq(table.budgetYearId, budgetYearId));
@@ -78,14 +73,15 @@ const reorderYearLines = (
   budgetYearId: string,
   orderedIds: string[],
 ) =>
-  db.transaction(async (tx) => {
-    for (const [position, id] of orderedIds.entries()) {
-      await tx
+  runTogether(
+    db,
+    orderedIds.map((id, position) =>
+      db
         .update(table)
         .set({ position })
-        .where(and(eq(table.id, id), eq(table.budgetYearId, budgetYearId)));
-    }
-  });
+        .where(and(eq(table.id, id), eq(table.budgetYearId, budgetYearId))),
+    ),
+  );
 
 const deleteYearLine = (db: Database, table: YearLineTable, budgetYearId: string, id: string) =>
   db.delete(table).where(and(eq(table.id, id), eq(table.budgetYearId, budgetYearId)));
@@ -351,21 +347,21 @@ export const budgetRouter = createTRPCRouter({
   copyLinesFromYear: protectedProcedure
     .input(z.object({ budgetYearId: z.string(), sourceYearId: z.string() }))
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (tx) => {
+      atomic(ctx.db, ctx.user.id, async (queue) => {
         if (input.budgetYearId === input.sourceYearId) {
           throw new Error('Pick a different year to copy from');
         }
-        await lockOwnedYear(tx, ctx.user.id, input.budgetYearId);
-        await assertOwnedYear(tx, ctx.user.id, input.sourceYearId);
+        await assertOwnedYear(ctx.db, ctx.user.id, input.budgetYearId);
+        await assertOwnedYear(ctx.db, ctx.user.id, input.sourceYearId);
         const [sourceLines, sourceIncome, targetLines, targetIncome] = await Promise.all([
-          getYearLines(tx, input.sourceYearId),
-          getYearIncomeLines(tx, input.sourceYearId),
-          getYearLines(tx, input.budgetYearId),
-          getYearIncomeLines(tx, input.budgetYearId),
+          getYearLines(ctx.db, input.sourceYearId),
+          getYearIncomeLines(ctx.db, input.sourceYearId),
+          getYearLines(ctx.db, input.budgetYearId),
+          getYearIncomeLines(ctx.db, input.budgetYearId),
         ]);
         const lineIdBySource = new Map<string, string>();
         const targetLineByName = new Map(targetLines.map((line) => [line.name, line.id]));
-        let linePosition = await nextLinePosition(tx, budgetLines, input.budgetYearId);
+        let linePosition = await nextLinePosition(ctx.db, budgetLines, input.budgetYearId);
         let addedLines = 0;
         for (const line of sourceLines) {
           const existing = targetLineByName.get(line.name);
@@ -373,9 +369,10 @@ export const budgetRouter = createTRPCRouter({
             lineIdBySource.set(line.id, existing);
             continue;
           }
-          const [created] = await tx
-            .insert(budgetLines)
-            .values({
+          const id = randomUUID();
+          queue(
+            ctx.db.insert(budgetLines).values({
+              id,
               budgetYearId: input.budgetYearId,
               name: line.name,
               position: linePosition,
@@ -384,49 +381,53 @@ export const budgetRouter = createTRPCRouter({
               allocationAmount: line.allocationAmount,
               discretionary: line.discretionary,
               closed: false,
-            })
-            .returning({ id: budgetLines.id });
-          lineIdBySource.set(line.id, created.id);
+            }),
+          );
+          lineIdBySource.set(line.id, id);
           linePosition += 1;
           addedLines += 1;
         }
         const targetIncomeNames = new Set(targetIncome.map((line) => line.name));
-        let incomePosition = await nextLinePosition(tx, budgetIncomeLines, input.budgetYearId);
+        let incomePosition = await nextLinePosition(ctx.db, budgetIncomeLines, input.budgetYearId);
         let addedIncome = 0;
         for (const line of sourceIncome) {
           if (targetIncomeNames.has(line.name)) {
             continue;
           }
-          await tx.insert(budgetIncomeLines).values({
-            budgetYearId: input.budgetYearId,
-            name: line.name,
-            position: incomePosition,
-            rule: line.rule,
-            source: line.source,
-            destination: line.destination,
-            destinationLineId:
-              line.destinationLineId === null
-                ? null
-                : (lineIdBySource.get(line.destinationLineId) ?? null),
-          });
+          queue(
+            ctx.db.insert(budgetIncomeLines).values({
+              budgetYearId: input.budgetYearId,
+              name: line.name,
+              position: incomePosition,
+              rule: line.rule,
+              source: line.source,
+              destination: line.destination,
+              destinationLineId:
+                line.destinationLineId === null
+                  ? null
+                  : (lineIdBySource.get(line.destinationLineId) ?? null),
+            }),
+          );
           incomePosition += 1;
           addedIncome += 1;
         }
-        return { addedLines, addedIncome };
+        return () => ({ addedLines, addedIncome });
       }),
     ),
 
   createLine: protectedProcedure.input(budgetLineFormSchema).mutation(({ ctx, input }) =>
-    ctx.db.transaction(async (tx) => {
-      await lockOwnedYear(tx, ctx.user.id, input.budgetYearId);
-      const [created] = await tx
-        .insert(budgetLines)
-        .values({
-          ...input,
-          position: await nextLinePosition(tx, budgetLines, input.budgetYearId),
-        })
-        .returning();
-      return created;
+    atomic(ctx.db, ctx.user.id, async (queue) => {
+      await assertOwnedYear(ctx.db, ctx.user.id, input.budgetYearId);
+      const created = queue(
+        ctx.db
+          .insert(budgetLines)
+          .values({
+            ...input,
+            position: await nextLinePosition(ctx.db, budgetLines, input.budgetYearId),
+          })
+          .returning(),
+      );
+      return () => created.rows()[0];
     }),
   ),
 
@@ -456,16 +457,18 @@ export const budgetRouter = createTRPCRouter({
   createIncomeLine: protectedProcedure
     .input(budgetIncomeLineSchema.extend({ budgetYearId: z.string() }))
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (tx) => {
-        await lockOwnedYear(tx, ctx.user.id, input.budgetYearId);
-        const [created] = await tx
-          .insert(budgetIncomeLines)
-          .values({
-            ...input,
-            position: await nextLinePosition(tx, budgetIncomeLines, input.budgetYearId),
-          })
-          .returning();
-        return created;
+      atomic(ctx.db, ctx.user.id, async (queue) => {
+        await assertOwnedYear(ctx.db, ctx.user.id, input.budgetYearId);
+        const created = queue(
+          ctx.db
+            .insert(budgetIncomeLines)
+            .values({
+              ...input,
+              position: await nextLinePosition(ctx.db, budgetIncomeLines, input.budgetYearId),
+            })
+            .returning(),
+        );
+        return () => created.rows()[0];
       }),
     ),
 

@@ -1,6 +1,9 @@
-import { and, asc, eq, inArray, sql, arrayContains, not } from 'drizzle-orm';
+import { and, eq, inArray, not } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { atomic } from '@/db/atomic';
+import { expandList, listAppend, listOverlaps } from '@/db/dialect';
+import { insertAll } from '@/db/insert-all';
 import {
   salaryPayments,
   selfTransferStatements,
@@ -90,11 +93,12 @@ export const statementsRouter = createTRPCRouter({
       if (category.length > 0) {
         conditions.push(inArray(statements.category, category));
       }
+      const tag = expandList(statements.tags, 'tag');
       const result = await ctx.db
-        .selectDistinct({ tag: sql<string>`unnest(${statements.tags})`.as('tag') })
+        .selectDistinct({ tag: tag.value })
         .from(statements)
-        .where(and(...conditions))
-        .orderBy(sql<string>`tag`);
+        .crossJoin(tag.from)
+        .where(and(...conditions));
       return result.map((r) => r.tag).sort((a, b) => a.localeCompare(b));
     }),
   getTimeline: protectedProcedure
@@ -317,7 +321,7 @@ export const statementsRouter = createTRPCRouter({
           userId: ctx.user.id,
           ...input,
         })
-        .returning({ id: statements.id });
+        .returning({ id: selfTransferStatements.id });
     }),
   updateSelfTransferStatement: protectedProcedure
     .meta({
@@ -399,12 +403,12 @@ export const statementsRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const updated = await ctx.db
         .update(statements)
-        .set({ tags: sql`array_append(${statements.tags}, ${input.tag})` })
+        .set({ tags: listAppend(statements.tags, input.tag) })
         .where(
           and(
             eq(statements.userId, ctx.user.id),
             inArray(statements.id, input.statementIds),
-            not(arrayContains(statements.tags, [input.tag])),
+            not(listOverlaps(statements.tags, [input.tag])),
           ),
         )
         .returning({ id: statements.id });
@@ -426,15 +430,8 @@ export const statementsRouter = createTRPCRouter({
     )
     .output(z.void())
     .mutation(({ ctx, input }) =>
-      ctx.db.transaction(async (db) => {
-        await db
-          .select({ id: statements.id })
-          .from(statements)
-          .where(
-            and(eq(statements.userId, ctx.user.id), inArray(statements.id, input.statementIds)),
-          )
-          .orderBy(asc(statements.id))
-          .for('update');
+      atomic(ctx.db, ctx.user.id, async (queue) => {
+        const { db } = ctx;
         const splitTotals = splitTotalsByStatement(db, ctx.user.id, input.statementIds);
         const rawStatements = await db
           .with(splitTotals)
@@ -493,7 +490,10 @@ export const statementsRouter = createTRPCRouter({
             amount: splitAmount,
           };
         });
-        await db.insert(splits).values(inserts);
+        insertAll(db, splits, inserts).forEach((insert) => {
+          queue(insert);
+        });
+        return () => undefined;
       }),
     ),
   createStatementSplit: protectedProcedure
@@ -514,9 +514,9 @@ export const statementsRouter = createTRPCRouter({
       await assertOwnsAccountsAndFriends(ctx.db, ctx.user.id, {
         friendIds: [input.createSplitSchema.friendId],
       });
-      return ctx.db.transaction(async (tx) => {
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
         const { statementAmount, totalAllocated, kind } = await getStatementAmountAndSplits(
-          tx,
+          ctx.db,
           ctx.user.id,
           input.statementId,
         );
@@ -529,14 +529,16 @@ export const statementsRouter = createTRPCRouter({
             `Cannot add split. Total allocated amount (${totalAllocated + newSplitAmount}) would exceed statement amount (${statementAmount}).`,
           );
         }
-        return tx
-          .insert(splits)
-          .values({
-            userId: ctx.user.id,
-            statementId: input.statementId,
-            ...input.createSplitSchema,
-          })
-          .returning({ id: splits.id });
+        return queue(
+          ctx.db
+            .insert(splits)
+            .values({
+              userId: ctx.user.id,
+              statementId: input.statementId,
+              ...input.createSplitSchema,
+            })
+            .returning({ id: splits.id }),
+        ).rows;
       });
     }),
   deleteStatementSplit: protectedProcedure
@@ -572,20 +574,20 @@ export const statementsRouter = createTRPCRouter({
     )
     .output(z.array(z.object({ id: z.string() })))
     .mutation(async ({ ctx, input }) => {
-      return ctx.db.transaction(async (tx) => {
-        const currentSplit = await tx
+      return atomic(ctx.db, ctx.user.id, async (queue) => {
+        const currentSplit = await ctx.db
           .select()
           .from(splits)
           .where(and(eq(splits.id, input.splitId), eq(splits.userId, ctx.user.id)));
         if (currentSplit.length === 0) {
           throw new Error('Split not found');
         }
-        await assertOwnsAccountsAndFriends(tx, ctx.user.id, {
+        await assertOwnsAccountsAndFriends(ctx.db, ctx.user.id, {
           friendIds: [input.createSplitSchema.friendId],
         });
         const { statementId } = currentSplit[0];
         const { statementAmount, totalAllocated } = await getStatementAmountAndSplits(
-          tx,
+          ctx.db,
           ctx.user.id,
           statementId,
           input.splitId,
@@ -596,13 +598,15 @@ export const statementsRouter = createTRPCRouter({
             `Cannot update split. Total allocated amount (${newTotal}) would exceed statement amount (${statementAmount}).`,
           );
         }
-        return tx
-          .update(splits)
-          .set({
-            ...input.createSplitSchema,
-          })
-          .where(and(eq(splits.id, input.splitId), eq(splits.userId, ctx.user.id)))
-          .returning({ id: splits.id });
+        return queue(
+          ctx.db
+            .update(splits)
+            .set({
+              ...input.createSplitSchema,
+            })
+            .where(and(eq(splits.id, input.splitId), eq(splits.userId, ctx.user.id)))
+            .returning({ id: splits.id }),
+        ).rows;
       });
     }),
 });

@@ -1,4 +1,5 @@
 allowBuilds:
+  workerd: true
   '@prisma/client': true
   '@tailwindcss/oxide': true
   better-sqlite3: true

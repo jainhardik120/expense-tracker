@@ -1,7 +1,9 @@
 import { toZonedTime } from 'date-fns-tz';
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
-import { budgetIncomeLines, budgetLines, budgetYears } from '@/db/schema';
+import { statementAttribute } from '@/db/attribute-sql';
+import { asText, orZero, totalOf } from '@/db/expressions';
+import { budgetIncomeLines, budgetLines, budgetYears, emis, splits, statements } from '@/db/schema';
 import { summariseActual, type ActualGroup } from '@/lib/budget-actual';
 import {
   budgetLineFor,
@@ -14,6 +16,7 @@ import {
 import { pickCurrentYear } from '@/lib/budget-year';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
+import { buildQueryConditions } from '@/server/helpers';
 import { getEmis } from '@/server/helpers/emi';
 import { getEmiPaymentsInRange, type ScheduledEmiPayment } from '@/server/helpers/emi-calculations';
 import { type PendingIncome } from '@/server/helpers/pending-income';
@@ -37,8 +40,6 @@ export type ScopedStatement = OwnableStatement & {
   myAmount: number;
   costAmount: number;
 };
-
-const toTimestamp = (date: Date): string => date.toISOString().replace('T', ' ').replace('Z', '');
 
 export const getCurrentYear = instrumentedFunction(
   'getCurrentYear',
@@ -77,52 +78,46 @@ export const getYearIncomeLines = instrumentedFunction(
 export const getStatementsInWindow = instrumentedFunction(
   'getStatementsInWindow',
   async (db: Database, userId: string, start: Date, end: Date): Promise<ScopedStatement[]> => {
-    const { rows } = await db.execute<{
-      id: string;
-      created_ms: string;
-      category: string | null;
-      tags: string[];
-      kind: ScopedStatement['statementKind'];
-      account_id: string | null;
-      friend_id: string | null;
-      amount: string;
-      emi_id: string | null;
-      emi_name: string | null;
-      installment_no: string | null;
-      owed: string | null;
-    }>(sql`
-      select s.id, (extract(epoch from s.created_at) * 1000)::bigint as created_ms, s.category,
-             s.tags, s."statementKind" as kind, s.account_id, s.friend_id, s.amount,
-             s.additional_attributes->>'emiId' as emi_id,
-             s.additional_attributes->>'installmentNo' as installment_no,
-             e.name as emi_name, o.owed
-      from statements s
-      left join emis e on e.id::text = s.additional_attributes->>'emiId'
-        and e.user_id = ${userId}
-      left join (
-        select statement_id, sum(amount) as owed from splits
-        where user_id = ${userId} group by statement_id
-      ) o on o.statement_id = s.id
-      where s.user_id = ${userId}
-        and s.created_at >= ${toTimestamp(start)}::timestamp
-        and s.created_at < ${toTimestamp(end)}::timestamp`);
+    const owed = db
+      .select({ statementId: splits.statementId, total: totalOf(splits.amount).as('total') })
+      .from(splits)
+      .where(eq(splits.userId, userId))
+      .groupBy(splits.statementId)
+      .as('owed');
+    const rows = await db
+      .select({
+        id: statements.id,
+        createdAt: statements.createdAt,
+        category: statements.category,
+        tags: statements.tags,
+        statementKind: statements.statementKind,
+        accountId: statements.accountId,
+        friendId: statements.friendId,
+        amount: statements.amount,
+        attributes: statements.additionalAttributes,
+        emiName: emis.name,
+        owed: orZero(owed.total),
+      })
+      .from(statements)
+      .leftJoin(
+        emis,
+        and(eq(asText(emis.id), statementAttribute('emiId')), eq(emis.userId, userId)),
+      )
+      .leftJoin(owed, eq(owed.statementId, statements.id))
+      .where(and(...buildQueryConditions(statements, userId, start, end)))
+      .orderBy(asc(statements.createdAt), asc(statements.id));
 
-    return rows.map((row) => {
-      const myAmount = Number(row.amount) - Number(row.owed ?? 0);
+    return rows.map(({ attributes, owed: owedAmount, ...row }) => {
+      const amount = Number(row.amount);
+      const myAmount = amount - owedAmount;
       return {
-        id: row.id,
-        createdAt: new Date(Number(row.created_ms)),
-        category: row.category,
-        tags: row.tags,
-        statementKind: row.kind,
-        amount: Number(row.amount),
-        emiId: row.emi_id,
-        emiName: row.emi_name,
-        installment: row.installment_no === null ? null : Number(row.installment_no),
-        accountRefs: [row.account_id, row.friend_id],
-        accountId: row.account_id,
+        ...row,
+        amount,
+        emiId: attributes.emiId ?? null,
+        installment: attributes.installmentNo ?? null,
+        accountRefs: [row.accountId, row.friendId],
         myAmount,
-        costAmount: row.kind === 'outside_transaction' ? -myAmount : myAmount,
+        costAmount: row.statementKind === 'outside_transaction' ? -myAmount : myAmount,
       };
     });
   },

@@ -2,6 +2,8 @@ import { after } from 'next/server';
 
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 
+import { runTogether } from '@/db/dialect';
+import { insertAll } from '@/db/insert-all';
 import { mutualFundHoldings, mutualFundSchemes, stockProfiles } from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
@@ -81,28 +83,25 @@ const refreshFund = async (
     portfolioDate: portfolio.portfolioDate,
     fetchedAt: new Date(),
   };
-  await db.transaction(async (tx) => {
-    await tx
+  const holdings = portfolio.holdings.map((holding) => ({
+    schemeCode,
+    companyName: holding.companyName,
+    stockRef: holding.stockRef,
+    sector: holding.sector,
+    assetType: holding.assetType,
+    instrument: holding.instrument,
+    rating: holding.rating,
+    weightPercent: holding.weightPercent.toString(),
+    marketValueCrore: holding.marketValueCrore?.toString() ?? null,
+  }));
+  await runTogether(db, [
+    db
       .insert(mutualFundSchemes)
       .values({ schemeCode, ...scheme })
-      .onConflictDoUpdate({ target: mutualFundSchemes.schemeCode, set: scheme });
-    await tx.delete(mutualFundHoldings).where(eq(mutualFundHoldings.schemeCode, schemeCode));
-    if (portfolio.holdings.length > 0) {
-      await tx.insert(mutualFundHoldings).values(
-        portfolio.holdings.map((holding) => ({
-          schemeCode,
-          companyName: holding.companyName,
-          stockRef: holding.stockRef,
-          sector: holding.sector,
-          assetType: holding.assetType,
-          instrument: holding.instrument,
-          rating: holding.rating,
-          weightPercent: holding.weightPercent.toString(),
-          marketValueCrore: holding.marketValueCrore?.toString() ?? null,
-        })),
-      );
-    }
-  });
+      .onConflictDoUpdate({ target: mutualFundSchemes.schemeCode, set: scheme }),
+    db.delete(mutualFundHoldings).where(eq(mutualFundHoldings.schemeCode, schemeCode)),
+    ...insertAll(db, mutualFundHoldings, holdings),
+  ]);
   return true;
 };
 

@@ -1,6 +1,10 @@
+import { randomUUID } from 'node:crypto';
+
 import { TRPCError } from '@trpc/server';
 import { and, eq, lt, sql, sum } from 'drizzle-orm';
 
+import { atomic, type Queue } from '@/db/atomic';
+import { rounded } from '@/db/expressions';
 import { investmentPayments, investments, statements } from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { roundUnits, splitLot } from '@/lib/investment-lots';
@@ -10,18 +14,15 @@ import { roundCurrency } from './payments';
 import { startOfDay } from './shared';
 import { parseOptionalNumber } from './utils';
 
-type Executor = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
-
 const toNumber = (value: string | null) => parseOptionalNumber(value) ?? 0;
 
 const badRequest = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message });
 
-const loadOwnedLot = async (db: Executor, userId: string, investmentId: string) => {
+const loadOwnedLot = async (db: Database, userId: string, investmentId: string) => {
   const rows = await db
     .select()
     .from(investments)
-    .where(and(eq(investments.id, investmentId), eq(investments.userId, userId)))
-    .for('update');
+    .where(and(eq(investments.id, investmentId), eq(investments.userId, userId)));
   const lot = rows.at(0);
   if (lot === undefined) {
     throw new TRPCError({ code: 'NOT_FOUND', message: 'Investment not found' });
@@ -29,7 +30,7 @@ const loadOwnedLot = async (db: Executor, userId: string, investmentId: string) 
   return lot;
 };
 
-const loadPurchasePayments = (db: Executor, investmentId: string) =>
+const loadPurchasePayments = (db: Database, investmentId: string) =>
   db
     .select({
       id: investmentPayments.id,
@@ -41,27 +42,32 @@ const loadPurchasePayments = (db: Executor, investmentId: string) =>
     .where(and(eq(investmentPayments.investmentId, investmentId), lt(statements.amount, '0')));
 
 const splitPurchasePayments = async (
-  tx: Executor,
+  db: Database,
+  queue: Queue,
   userId: string,
   lotId: string,
   soldLotId: string,
   soldShare: number,
 ) => {
-  for (const payment of await loadPurchasePayments(tx, lotId)) {
+  for (const payment of await loadPurchasePayments(db, lotId)) {
     const total = Number(payment.amount);
     const moved = roundCurrency(total * soldShare);
     const left = roundCurrency(total - moved);
     if (moved > 0 && left > 0) {
-      await tx
-        .update(investmentPayments)
-        .set({ amount: left.toFixed(2) })
-        .where(eq(investmentPayments.id, payment.id));
-      await tx.insert(investmentPayments).values({
-        userId,
-        investmentId: soldLotId,
-        statementId: payment.statementId,
-        amount: moved.toFixed(2),
-      });
+      queue(
+        db
+          .update(investmentPayments)
+          .set({ amount: left.toFixed(2) })
+          .where(eq(investmentPayments.id, payment.id)),
+      );
+      queue(
+        db.insert(investmentPayments).values({
+          userId,
+          investmentId: soldLotId,
+          statementId: payment.statementId,
+          amount: moved.toFixed(2),
+        }),
+      );
     }
   }
 };
@@ -71,8 +77,8 @@ export const sellInvestmentUnits = (
   userId: string,
   input: { id: string; units: string; soldAt: Date; amount: string },
 ) =>
-  db.transaction(async (tx) => {
-    const lot = await loadOwnedLot(tx, userId, input.id);
+  atomic(db, userId, async (queue) => {
+    const lot = await loadOwnedLot(db, userId, input.id);
     const held = toNumber(lot.units);
     const unitsSold = roundUnits(Number(input.units));
     if (lot.isClosed) {
@@ -92,16 +98,17 @@ export const sellInvestmentUnits = (
     }
     const closing = { isClosed: true, closedAt: input.soldAt, amount: input.amount };
     if (unitsSold === held) {
-      await tx.update(investments).set(closing).where(eq(investments.id, lot.id));
-      return { soldInvestmentId: lot.id, unitsSold, unitsLeft: 0 };
+      queue(db.update(investments).set(closing).where(eq(investments.id, lot.id)));
+      return () => ({ soldInvestmentId: lot.id, unitsSold, unitsLeft: 0 });
     }
     const { sold, left } = splitLot(
       { units: held, cost: toNumber(lot.investmentAmount) },
       unitsSold,
     );
-    const [soldLot] = await tx
-      .insert(investments)
-      .values({
+    const soldLotId = randomUUID();
+    queue(
+      db.insert(investments).values({
+        id: soldLotId,
         userId,
         investmentKind: lot.investmentKind,
         instrumentCode: lot.instrumentCode,
@@ -112,49 +119,54 @@ export const sellInvestmentUnits = (
         units: sold.units.toString(),
         soldFromId: lot.id,
         ...closing,
-      })
-      .returning({ id: investments.id });
-    await tx
-      .update(investments)
-      .set({ units: left.units.toString(), investmentAmount: left.cost.toString() })
-      .where(eq(investments.id, lot.id));
-    await splitPurchasePayments(tx, userId, lot.id, soldLot.id, unitsSold / held);
-    return { soldInvestmentId: soldLot.id, unitsSold, unitsLeft: left.units };
+      }),
+    );
+    queue(
+      db
+        .update(investments)
+        .set({ units: left.units.toString(), investmentAmount: left.cost.toString() })
+        .where(eq(investments.id, lot.id)),
+    );
+    await splitPurchasePayments(db, queue, userId, lot.id, soldLotId, unitsSold / held);
+    return () => ({ soldInvestmentId: soldLotId, unitsSold, unitsLeft: left.units });
   });
 
 export const deleteInvestmentLot = (db: Database, userId: string, investmentId: string) =>
-  db.transaction(async (tx) => {
-    const lot = await loadOwnedLot(tx, userId, investmentId);
+  atomic(db, userId, async (queue) => {
+    const lot = await loadOwnedLot(db, userId, investmentId);
     if (lot.soldFromId !== null) {
-      const source = await loadOwnedLot(tx, userId, lot.soldFromId);
-      await tx
-        .update(investments)
-        .set({
-          units: roundUnits(toNumber(source.units) + toNumber(lot.units)).toString(),
-          investmentAmount: roundCurrency(
-            toNumber(source.investmentAmount) + toNumber(lot.investmentAmount),
-          ).toString(),
-        })
-        .where(eq(investments.id, source.id));
-      for (const payment of await loadPurchasePayments(tx, lot.id)) {
-        await tx
-          .insert(investmentPayments)
-          .values({
-            userId,
-            investmentId: source.id,
-            statementId: payment.statementId,
-            amount: payment.amount,
+      const source = await loadOwnedLot(db, userId, lot.soldFromId);
+      queue(
+        db
+          .update(investments)
+          .set({
+            units: roundUnits(toNumber(source.units) + toNumber(lot.units)).toString(),
+            investmentAmount: roundCurrency(
+              toNumber(source.investmentAmount) + toNumber(lot.investmentAmount),
+            ).toString(),
           })
-          .onConflictDoUpdate({
-            target: [investmentPayments.investmentId, investmentPayments.statementId],
-            set: { amount: sql`${investmentPayments.amount} + excluded.amount` },
-          });
+          .where(eq(investments.id, source.id)),
+      );
+      for (const payment of await loadPurchasePayments(db, lot.id)) {
+        queue(
+          db
+            .insert(investmentPayments)
+            .values({
+              userId,
+              investmentId: source.id,
+              statementId: payment.statementId,
+              amount: payment.amount,
+            })
+            .onConflictDoUpdate({
+              target: [investmentPayments.investmentId, investmentPayments.statementId],
+              set: { amount: rounded(sql`${investmentPayments.amount} + excluded.amount`) },
+            }),
+        );
       }
     }
-    return tx
-      .delete(investments)
-      .where(eq(investments.id, lot.id))
-      .returning({ id: investments.id });
+    return queue(
+      db.delete(investments).where(eq(investments.id, lot.id)).returning({ id: investments.id }),
+    ).rows;
   });
 
 export const assertNotSoldLot = async (db: Database, userId: string, investmentId: string) => {
@@ -167,10 +179,28 @@ export const assertNotSoldLot = async (db: Database, userId: string, investmentI
   }
 };
 
-export const loadSoldUnits = async (db: Executor, investmentId: string) => {
+export const loadSoldUnits = async (db: Database, investmentId: string) => {
   const rows = await db
     .select({ units: sum(investments.units) })
     .from(investments)
     .where(eq(investments.soldFromId, investmentId));
   return toNumber(rows.at(0)?.units ?? null);
 };
+
+export const changeInvestment = (
+  db: Database,
+  userId: string,
+  investmentId: string,
+  values: Partial<typeof investments.$inferInsert>,
+) =>
+  atomic(db, userId, (queue) =>
+    Promise.resolve(
+      queue(
+        db
+          .update(investments)
+          .set(values)
+          .where(and(eq(investments.id, investmentId), eq(investments.userId, userId)))
+          .returning({ id: investments.id }),
+      ).rows,
+    ),
+  );

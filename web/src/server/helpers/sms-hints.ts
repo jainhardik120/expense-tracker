@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 
+import { idFromText } from '@/db/dialect';
 import { smsNotifications, statements } from '@/db/schema';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
@@ -27,7 +28,7 @@ export const getLinkedHistory = instrumentedFunction(
       .innerJoin(
         statements,
         eq(
-          sql`CAST(${smsNotifications.additionalAttributes}->>'statementId' AS uuid)`,
+          idFromText(sql`${smsNotifications.additionalAttributes}->>'statementId'`),
           statements.id,
         ),
       )

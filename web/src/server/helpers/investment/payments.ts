@@ -1,5 +1,6 @@
-import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt } from 'drizzle-orm';
 
+import { totalOf } from '@/db/expressions';
 import { investmentPayments, statements } from '@/db/schema';
 import type { Database } from '@/lib/db';
 
@@ -26,7 +27,7 @@ export const attachPaymentTotals = async (
       : await db
           .select({
             investmentId: investmentPayments.investmentId,
-            paid: sql<string>`sum(${investmentPayments.amount})`,
+            paid: totalOf(investmentPayments.amount),
           })
           .from(investmentPayments)
           .innerJoin(statements, eq(statements.id, investmentPayments.statementId))

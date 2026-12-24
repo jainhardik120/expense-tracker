@@ -1,5 +1,12 @@
-import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
+import { getTableColumns } from 'drizzle-orm';
 
+import {
+  type AnyColumn,
+  type AnyTable,
+  columnKind,
+  type ColumnKind,
+  getTableConfig,
+} from '@/db/dialect';
 import {
   accountBalanceChecks,
   accountInterestRates,
@@ -33,9 +40,9 @@ import {
   statements,
 } from '@/db/schema';
 
-type ColumnKind = 'uuid' | 'timestamp' | 'numeric' | 'json' | 'other';
-
 export type TransferColumn = {
+  key: string;
+  column: AnyColumn;
   name: string;
   kind: ColumnKind;
   notNull: boolean;
@@ -45,55 +52,58 @@ export type TransferColumn = {
 type ConflictRule = { key: string[]; onConflict: 'reuse' | 'skip' };
 
 export type TransferTable = {
+  table: AnyTable;
   name: string;
   columns: TransferColumn[];
   ownedByUser: boolean;
-  scope: { column: string; parent: string } | null;
+  scope: { column: AnyColumn; parentId: AnyColumn; parentUserId: AnyColumn } | null;
+  userColumn: AnyColumn | null;
   conflict: ConflictRule | null;
-  orderBy: string | null;
+  orderBy: AnyColumn | null;
 };
 
 const USER_COLUMN = 'user_id';
 
-const kindOf = (columnType: string): ColumnKind => {
-  if (columnType === 'PgUUID') {
-    return 'uuid';
+const columnNamed = (table: AnyTable, name: string): AnyColumn | null =>
+  Object.values(getTableColumns(table)).find((column) => column.name === name) ?? null;
+
+const requireColumn = (table: AnyTable, name: string): AnyColumn => {
+  const column = columnNamed(table, name);
+  if (column === null) {
+    throw new Error(`${getTableConfig(table).name} has no ${name} column`);
   }
-  if (columnType.startsWith('PgTimestamp')) {
-    return 'timestamp';
-  }
-  if (columnType === 'PgNumeric') {
-    return 'numeric';
-  }
-  if (columnType === 'PgJsonb' || columnType === 'PgJson') {
-    return 'json';
-  }
-  return 'other';
+  return column;
 };
 
 const describe = (
-  table: PgTable,
-  options: { scope?: { column: string; parent: PgTable }; conflict?: ConflictRule } = {},
-): TransferTable => {
-  const config = getTableConfig(table);
-  const columns = config.columns.map((column) => ({
-    name: column.name,
-    kind: kindOf(column.columnType),
-    notNull: column.notNull,
-    isId: column.primary && column.name === 'id',
-  }));
-  return {
-    name: config.name,
-    columns: columns.filter((column) => column.name !== USER_COLUMN),
-    ownedByUser: columns.some((column) => column.name === USER_COLUMN),
-    scope:
-      options.scope === undefined
-        ? null
-        : { column: options.scope.column, parent: getTableConfig(options.scope.parent).name },
-    conflict: options.conflict ?? null,
-    orderBy: columns.some((column) => column.name === 'created_at') ? 'created_at' : null,
-  };
-};
+  table: AnyTable,
+  options: { scope?: { column: string; parent: AnyTable }; conflict?: ConflictRule } = {},
+): TransferTable => ({
+  table,
+  name: getTableConfig(table).name,
+  columns: Object.entries(getTableColumns(table))
+    .filter(([, column]) => column.name !== USER_COLUMN)
+    .map(([key, column]) => ({
+      key,
+      column,
+      name: column.name,
+      kind: columnKind(String(column.columnType)),
+      notNull: column.notNull,
+      isId: column.primary && column.name === 'id',
+    })),
+  ownedByUser: columnNamed(table, USER_COLUMN) !== null,
+  userColumn: columnNamed(table, USER_COLUMN),
+  scope:
+    options.scope === undefined
+      ? null
+      : {
+          column: requireColumn(table, options.scope.column),
+          parentId: requireColumn(options.scope.parent, 'id'),
+          parentUserId: requireColumn(options.scope.parent, USER_COLUMN),
+        },
+  conflict: options.conflict ?? null,
+  orderBy: columnNamed(table, 'created_at'),
+});
 
 export const transferTables: TransferTable[] = [
   describe(friendsProfiles),
@@ -160,6 +170,7 @@ export const excludedTables: Record<string, string> = {
   inbound_emails: 'raw emails live in S3',
   statement_sources: 'passwords are encrypted with this server secret',
   data_imports: 'import history of this account',
+  write_versions: 'write ordering counter',
   attachments: 'files live in S3 and stay out of exports',
   mutual_fund_schemes: MARKET_CACHE,
   mutual_fund_holdings: MARKET_CACHE,

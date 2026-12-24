@@ -1,38 +1,15 @@
 import { Decimal } from 'decimal.js';
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, lte } from 'drizzle-orm';
 
 import { type balanceCheckSources } from '@/db/enums';
-import { bankAccount, creditCardAccounts } from '@/db/schema';
+import { nameOrder } from '@/db/expressions';
+import { accountBalanceChecks, bankAccount, creditCardAccounts } from '@/db/schema';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
 
+import { balanceOfAccount } from './account-movements';
+
 const MATCH_TOLERANCE = 0.005;
-
-const movementsUntil = (accountColumn: string, timeExpression: string) =>
-  sql.raw(`(
-    COALESCE((
-      SELECT SUM(CASE WHEN s."statementKind" = 'expense' THEN -s.amount ELSE s.amount END)
-      FROM statements s
-      WHERE s.account_id = ${accountColumn} AND s.created_at <= ${timeExpression}
-    ), 0)
-    + COALESCE((
-      SELECT SUM(CASE WHEN t.to_account_id = ${accountColumn} THEN t.amount ELSE -t.amount END)
-      FROM self_transfer_statements t
-      WHERE t.user_id = b.user_id
-        AND (t.from_account_id = ${accountColumn} OR t.to_account_id = ${accountColumn})
-        AND t.created_at <= ${timeExpression}
-    ), 0)
-  )`);
-
-type CheckRow = {
-  id: string;
-  account_id: string;
-  checked_at: Date;
-  balance: string;
-  note: string | null;
-  source: (typeof balanceCheckSources)[number];
-  computed: string;
-};
 
 type BalanceCheck = {
   id: string;
@@ -65,33 +42,46 @@ const matches = (value: Decimal) => value.abs().lessThan(MATCH_TOLERANCE);
 export const getBalanceChecks = instrumentedFunction(
   'getBalanceChecks',
   async (db: Database, userId: string): Promise<AccountBalanceChecks[]> => {
+    const now = new Date();
     const [accounts, cards, checks] = await Promise.all([
-      db.execute<{ id: string; account_name: string; balance_now: string }>(sql`
-        SELECT b.id, b.account_name,
-               b.starting_balance + ${movementsUntil('b.id', "(now() AT TIME ZONE 'UTC')")} AS balance_now
-        FROM bank_account b
-        WHERE b.user_id = ${userId}
-        ORDER BY b.account_name
-      `),
+      db
+        .select({
+          id: bankAccount.id,
+          accountName: bankAccount.accountName,
+          balanceNow: balanceOfAccount(db, userId, bankAccount.id, (createdAt) =>
+            lte(createdAt, now),
+          ),
+        })
+        .from(bankAccount)
+        .where(eq(bankAccount.userId, userId))
+        .orderBy(nameOrder(bankAccount.accountName)),
       db
         .select({ accountId: creditCardAccounts.accountId })
         .from(creditCardAccounts)
         .innerJoin(bankAccount, eq(bankAccount.id, creditCardAccounts.accountId))
         .where(eq(bankAccount.userId, userId)),
-      db.execute<CheckRow>(sql`
-        SELECT c.id, c.account_id, c.checked_at, c.balance, c.note, c.source,
-               b.starting_balance + ${movementsUntil('c.account_id', 'c.checked_at')} AS computed
-        FROM account_balance_checks c
-        JOIN bank_account b ON b.id = c.account_id
-        WHERE c.user_id = ${userId}
-        ORDER BY c.account_id, c.checked_at
-      `),
+      db
+        .select({
+          id: accountBalanceChecks.id,
+          accountId: accountBalanceChecks.accountId,
+          checkedAt: accountBalanceChecks.checkedAt,
+          balance: accountBalanceChecks.balance,
+          note: accountBalanceChecks.note,
+          source: accountBalanceChecks.source,
+          computed: balanceOfAccount(db, userId, accountBalanceChecks.accountId, (createdAt) =>
+            lte(createdAt, accountBalanceChecks.checkedAt),
+          ),
+        })
+        .from(accountBalanceChecks)
+        .innerJoin(bankAccount, eq(bankAccount.id, accountBalanceChecks.accountId))
+        .where(eq(accountBalanceChecks.userId, userId))
+        .orderBy(asc(accountBalanceChecks.accountId), asc(accountBalanceChecks.checkedAt)),
     ]);
     const cardIds = new Set(cards.map((card) => card.accountId));
-    return accounts.rows.map((account) => {
+    return accounts.map((account) => {
       let previousDifference = new Decimal(0);
-      const accountChecks = checks.rows
-        .filter((row) => row.account_id === account.id)
+      const accountChecks = checks
+        .filter((row) => row.accountId === account.id)
         .map((row): BalanceCheck => {
           const balance = new Decimal(row.balance);
           const computed = new Decimal(row.computed);
@@ -100,7 +90,7 @@ export const getBalanceChecks = instrumentedFunction(
           previousDifference = difference;
           return {
             id: row.id,
-            checkedAt: new Date(row.checked_at),
+            checkedAt: row.checkedAt,
             balance: balance.toNumber(),
             computed: computed.toNumber(),
             difference: difference.toNumber(),
@@ -111,7 +101,7 @@ export const getBalanceChecks = instrumentedFunction(
           };
         });
       const latest = accountChecks.at(-1);
-      const balanceNow = new Decimal(account.balance_now);
+      const balanceNow = new Decimal(account.balanceNow);
       const mismatchedChecks = accountChecks.filter((check) => !check.matches).length;
       let status: AccountBalanceStatus = 'unchecked';
       if (latest !== undefined) {
@@ -119,7 +109,7 @@ export const getBalanceChecks = instrumentedFunction(
       }
       return {
         accountId: account.id,
-        accountName: account.account_name,
+        accountName: account.accountName,
         isCreditCard: cardIds.has(account.id),
         balanceNow: balanceNow.toNumber(),
         correctedBalanceNow:

@@ -1,5 +1,22 @@
-import { and, asc, desc, eq, inArray, or, type SQL, sql, type SQLWrapper } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  not,
+  or,
+  type SQL,
+  sql,
+  type Column as TableColumn,
+} from 'drizzle-orm';
 
+import { listOverlaps } from '@/db/dialect';
+import { isPresent } from '@/db/expressions';
 import { budgetIncomeLines, budgetLines, budgetYears } from '@/db/schema';
 import { budgetWindow } from '@/lib/budget-year';
 import { getTimezone } from '@/lib/date';
@@ -8,12 +25,10 @@ import { instrumentedFunction } from '@/lib/instrumentation';
 import { getCurrentYear } from '@/server/helpers/budget';
 import { budgetRuleSchema, emptyBudgetRule, type BudgetRule } from '@/types/budget';
 
-type Column = SQLWrapper | SQL.Aliased;
-
-const toTimestamp = (date: Date): string => date.toISOString().replace('T', ' ').replace('Z', '');
+type Column = TableColumn | SQL | SQL.Aliased;
 
 export type RuleColumns = {
-  createdAt: Column;
+  createdAt: TableColumn;
   category: Column;
   tags: Column;
   accountId: Column;
@@ -37,41 +52,20 @@ const parseRule = (value: unknown): BudgetRule => {
   return result.success ? result.data : emptyBudgetRule;
 };
 
-const AND = sql` AND `;
-const OR = sql` OR `;
-
 const inList = (column: Column, values: string[]) =>
-  sql`(${column} IS NOT NULL AND ${column}::text IN ${values})`;
+  and(isPresent(column), inArray(sql`${column}`, values));
 
-const ruleMatches = (rule: BudgetRule, columns: RuleColumns): SQL => {
-  const parts: SQL[] = [];
-  if (rule.categories.length > 0) {
-    parts.push(inList(columns.category, rule.categories));
-  }
-  if (rule.tags.length > 0) {
-    parts.push(
-      sql`(${columns.tags} && ARRAY[${sql.join(
-        rule.tags.map((tag) => sql`${tag}`),
-        sql`, `,
-      )}]::text[])`,
-    );
-  }
-  if (rule.accounts.length > 0) {
-    parts.push(
-      sql`(${inList(columns.accountId, rule.accounts)} OR ${inList(columns.friendId, rule.accounts)})`,
-    );
-  }
-  if (rule.statementKinds.length > 0) {
-    parts.push(inList(columns.statementKind, rule.statementKinds));
-  }
-  if (rule.maxAmount !== null) {
-    parts.push(sql`(${columns.amount} <= ${rule.maxAmount})`);
-  }
-  if (rule.minAmount !== null) {
-    parts.push(sql`(${columns.amount} >= ${rule.minAmount})`);
-  }
-  return parts.length === 0 ? sql`true` : sql`(${sql.join(parts, AND)})`;
-};
+const ruleMatches = (rule: BudgetRule, columns: RuleColumns): SQL =>
+  and(
+    rule.categories.length > 0 ? inList(columns.category, rule.categories) : undefined,
+    rule.tags.length > 0 ? listOverlaps(columns.tags, rule.tags) : undefined,
+    rule.accounts.length > 0
+      ? or(inList(columns.accountId, rule.accounts), inList(columns.friendId, rule.accounts))
+      : undefined,
+    rule.statementKinds.length > 0 ? inList(columns.statementKind, rule.statementKinds) : undefined,
+    rule.maxAmount === null ? undefined : lte(sql`${columns.amount}`, rule.maxAmount),
+    rule.minAmount === null ? undefined : gte(sql`${columns.amount}`, rule.minAmount),
+  ) ?? sql`true`;
 
 export const lineScopeCondition = (scope: LineScope, columns: RuleColumns): SQL | undefined => {
   if (scope === null) {
@@ -80,23 +74,23 @@ export const lineScopeCondition = (scope: LineScope, columns: RuleColumns): SQL 
   if (scope.targets.length === 0) {
     return sql`false`;
   }
-  const kind = sql`${columns.statementKind}::text`;
-  const friendAdjustment = sql`(${kind} = 'friend_transaction' AND ${columns.accountId} IS NULL)`;
+  const kind = sql`${columns.statementKind}`;
+  const friendAdjustment = and(eq(kind, 'friend_transaction'), isNull(sql`${columns.accountId}`));
   const reachableBy = {
-    spend: sql`(${kind} IN ('expense', 'outside_transaction') OR ${friendAdjustment})`,
-    income: sql`(${kind} = 'outside_transaction' OR ${friendAdjustment})`,
+    spend: or(inArray(kind, ['expense', 'outside_transaction']), friendAdjustment),
+    income: or(eq(kind, 'outside_transaction'), friendAdjustment),
   };
-  const perTarget = scope.targets.map((target) => {
-    const earlier =
-      target.claimedEarlier.length === 0
-        ? sql`false`
-        : sql`(${sql.join(
-            target.claimedEarlier.map((rule) => ruleMatches(rule, columns)),
-            OR,
-          )})`;
-    return sql`(${columns.createdAt} >= ${toTimestamp(target.start)}::timestamp AND ${columns.createdAt} < ${toTimestamp(target.end)}::timestamp AND ${reachableBy[target.side]} AND ${ruleMatches(target.rule, columns)} AND NOT ${earlier})`;
-  });
-  return or(...perTarget);
+  return or(
+    ...scope.targets.map((target) =>
+      and(
+        gte(columns.createdAt, target.start),
+        lt(columns.createdAt, target.end),
+        reachableBy[target.side],
+        ruleMatches(target.rule, columns),
+        ...target.claimedEarlier.map((rule) => not(ruleMatches(rule, columns))),
+      ),
+    ),
+  );
 };
 
 export const resolveLineScope = instrumentedFunction(

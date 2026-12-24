@@ -8,8 +8,6 @@ export const env = createEnv({
     AWS_REGION: z.string(),
     AWS_ACCESS_KEY_ID: z.string(),
     AWS_SECRET_ACCESS_KEY: z.string(),
-    DATABASE_URL: z.url(),
-    DATABASE_POOL_MAX: z.coerce.number().int().positive().default(1),
     LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).optional(),
     EMAIL_SENDER_ADDRESS: z.string(),
     NODE_ENV: z.enum(['development', 'test', 'production']),
@@ -34,8 +32,6 @@ export const env = createEnv({
     AWS_REGION: process.env['AWS_REGION'],
     AWS_SECRET_ACCESS_KEY: process.env['AWS_SECRET_ACCESS_KEY'],
     EMAIL_SENDER_ADDRESS: process.env['EMAIL_SENDER_ADDRESS'],
-    DATABASE_URL: process.env.DATABASE_URL,
-    DATABASE_POOL_MAX: process.env['DATABASE_POOL_MAX'],
     LOG_LEVEL: process.env['LOG_LEVEL'],
     NEXT_PUBLIC_BASE_URL: process.env['NEXT_PUBLIC_BASE_URL'],
     NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL:

@@ -1,1 +1,0 @@
-ALTER TABLE "budget_lines" ADD COLUMN "closed" boolean DEFAULT false NOT NULL;

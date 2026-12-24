@@ -43,10 +43,13 @@ export const accountsRouter = createTRPCRouter({
       return getAccounts(ctx.db, ctx.user.id);
     }),
   createAccount: protectedProcedure.input(createAccountSchema).mutation(({ ctx, input }) => {
-    return ctx.db.insert(bankAccount).values({
-      userId: ctx.user.id,
-      ...input,
-    });
+    return ctx.db
+      .insert(bankAccount)
+      .values({
+        userId: ctx.user.id,
+        ...input,
+      })
+      .returning({ id: bankAccount.id });
   }),
   deleteAccount: protectedProcedure
     .input(z.object({ id: z.string() }))
@@ -115,6 +118,6 @@ export const accountsRouter = createTRPCRouter({
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       await verifyCreditCardAccount(ctx.db, ctx.user.id, input.id);
-      return ctx.db.delete(creditCardAccounts).where(eq(creditCardAccounts.id, input.id));
+      await ctx.db.delete(creditCardAccounts).where(eq(creditCardAccounts.id, input.id));
     }),
 });

@@ -1,1 +1,0 @@
-ALTER TABLE "report_boundaries" ADD COLUMN "note" text;

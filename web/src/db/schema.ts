@@ -1,26 +1,28 @@
 import { desc, sql } from 'drizzle-orm';
-import {
-  pgTable,
-  text,
-  timestamp,
-  numeric,
-  integer,
-  pgEnum,
-  uuid,
-  check,
-  index,
-  jsonb,
-  boolean,
-  primaryKey,
-  uniqueIndex,
-  date,
-  type AnyPgColumn,
-} from 'drizzle-orm/pg-core';
 
 import type { AssetClassTagValue } from '@/lib/investments';
 import type { StoredBudgetRule } from '@/types/budget';
 
 import { user } from './auth-schema';
+import {
+  boolean,
+  check,
+  createTable,
+  date,
+  enumColumn,
+  index,
+  integer,
+  json,
+  numeric,
+  primaryKey,
+  text,
+  textList,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  uuidPrimaryKey,
+  type AnyColumn,
+} from './dialect/columns';
 import {
   balanceCheckSources,
   inboundEmailStatuses,
@@ -40,12 +42,12 @@ import type {
 
 const DEFAULT_PAY_DAY = 25;
 
-export const statementKindEnum = pgEnum('statement_kinds', statementKinds);
+export const statementKindEnum = enumColumn(statementKinds);
 
-export const bankAccount = pgTable(
+export const bankAccount = createTable(
   'bank_account',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -56,10 +58,10 @@ export const bankAccount = pgTable(
   (table) => [index('bank_account_user_idx').on(table.userId)],
 );
 
-export const friendsProfiles = pgTable(
+export const friendsProfiles = createTable(
   'friends_profiles',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -69,10 +71,10 @@ export const friendsProfiles = pgTable(
   (table) => [index('friends_profiles_user_idx').on(table.userId)],
 );
 
-export const statements = pgTable(
+export const statements = createTable(
   'statements',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -80,16 +82,13 @@ export const statements = pgTable(
     friendId: uuid('friend_id').references(() => friendsProfiles.id, { onDelete: 'no action' }),
     amount: numeric('amount').notNull(),
     category: text('category').notNull(),
-    tags: text('tags')
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
-    statementKind: statementKindEnum().notNull().default('expense'),
+    tags: textList('tags').notNull().default([]),
+    statementKind: statementKindEnum('statementKind').notNull().default('expense'),
     taxableAmount: numeric('taxable_amount'),
     createdAt: timestamp('created_at')
       .notNull()
       .$defaultFn(() => new Date()),
-    additionalAttributes: jsonb('additional_attributes')
+    additionalAttributes: json('additional_attributes')
       .$type<StatementAttributes>()
       .notNull()
       .default({}),
@@ -130,24 +129,24 @@ export const statements = pgTable(
     index('statements_created_at_idx').on(desc(table.createdAt)),
     index('statements_user_created_id_idx').on(table.userId, desc(table.createdAt), table.id),
     index('statements_user_emi_idx')
-      .on(table.userId, sql`(${table.additionalAttributes}->>'emiId')`)
-      .where(sql`${table.additionalAttributes}->>'emiId' IS NOT NULL`),
+      .on(table.userId, sql`(additional_attributes->>'emiId')`)
+      .where(sql`additional_attributes->>'emiId' IS NOT NULL`),
     index('statements_user_recurring_idx')
       .on(table.userId)
-      .where(sql`${table.additionalAttributes}->>'recurringPaymentId' IS NOT NULL`),
+      .where(sql`additional_attributes->>'recurringPaymentId' IS NOT NULL`),
     index('statements_user_salary_payment_idx')
-      .on(table.userId, sql`(${table.additionalAttributes}->>'salaryPaymentId')`)
-      .where(sql`${table.additionalAttributes}->>'salaryPaymentId' IS NOT NULL`),
+      .on(table.userId, sql`(additional_attributes->>'salaryPaymentId')`)
+      .where(sql`additional_attributes->>'salaryPaymentId' IS NOT NULL`),
     index('statements_account_created_idx')
       .on(table.accountId, table.createdAt)
-      .where(sql`${table.accountId} IS NOT NULL`),
+      .where(sql`account_id IS NOT NULL`),
   ],
 );
 
-export const selfTransferStatements = pgTable(
+export const selfTransferStatements = createTable(
   'self_transfer_statements',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -168,10 +167,10 @@ export const selfTransferStatements = pgTable(
   ],
 );
 
-export const splits = pgTable(
+export const splits = createTable(
   'splits',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -194,10 +193,10 @@ export const splits = pgTable(
   ],
 );
 
-export const reportBoundaries = pgTable(
+export const reportBoundaries = createTable(
   'report_boundaries',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -209,10 +208,10 @@ export const reportBoundaries = pgTable(
   (table) => [index('report_boundaries_user_date_idx').on(table.userId, table.boundaryDate)],
 );
 
-export const investments = pgTable(
+export const investments = createTable(
   'investments',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -231,8 +230,8 @@ export const investments = pgTable(
     closedAt: timestamp('closed_at'),
     salaryPaymentId: uuid('salary_payment_id')
       .unique()
-      .references((): AnyPgColumn => salaryPayments.id, { onDelete: 'set null' }),
-    soldFromId: uuid('sold_from_id').references((): AnyPgColumn => investments.id, {
+      .references((): AnyColumn => salaryPayments.id, { onDelete: 'set null' }),
+    soldFromId: uuid('sold_from_id').references((): AnyColumn => investments.id, {
       onDelete: 'set null',
     }),
   },
@@ -242,16 +241,16 @@ export const investments = pgTable(
   ],
 );
 
-export const rsuVests = pgTable(
+export const rsuVests = createTable(
   'rsu_vests',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     grantId: uuid('grant_id')
       .notNull()
-      .references((): AnyPgColumn => investments.id, { onDelete: 'cascade' }),
+      .references((): AnyColumn => investments.id, { onDelete: 'cascade' }),
     vestDate: timestamp('vest_date').notNull(),
     units: numeric('units').notNull(),
     isReleased: boolean('is_released').notNull().default(false),
@@ -260,7 +259,7 @@ export const rsuVests = pgTable(
     unitsWithheld: numeric('units_withheld'),
     releasedInvestmentId: uuid('released_investment_id')
       .unique()
-      .references((): AnyPgColumn => investments.id, { onDelete: 'set null' }),
+      .references((): AnyColumn => investments.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .notNull()
       .$defaultFn(() => new Date()),
@@ -272,10 +271,10 @@ export const rsuVests = pgTable(
   ],
 );
 
-export const epfoInterestCredits = pgTable(
+export const epfoInterestCredits = createTable(
   'epfo_interest_credits',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -292,17 +291,17 @@ export const epfoInterestCredits = pgTable(
   ],
 );
 
-export const accountInterestRates = pgTable(
+export const accountInterestRates = createTable(
   'account_interest_rates',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     accountId: uuid('account_id')
       .notNull()
       .references(() => bankAccount.id, { onDelete: 'cascade' }),
-    effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+    effectiveFrom: date('effective_from').notNull(),
     annualRate: numeric('annual_rate').notNull(),
     createdAt: timestamp('created_at')
       .notNull()
@@ -318,10 +317,10 @@ export const accountInterestRates = pgTable(
   ],
 );
 
-export const instrumentAssetClasses = pgTable(
+export const instrumentAssetClasses = createTable(
   'instrument_asset_classes',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -338,10 +337,10 @@ export const instrumentAssetClasses = pgTable(
   ],
 );
 
-export const investmentPayments = pgTable(
+export const investmentPayments = createTable(
   'investment_payments',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -364,8 +363,8 @@ export const investmentPayments = pgTable(
   ],
 );
 
-export const creditCardAccounts = pgTable('credit_card_accounts', {
-  id: uuid('id').defaultRandom().primaryKey(),
+export const creditCardAccounts = createTable('credit_card_accounts', {
+  id: uuidPrimaryKey(),
   accountId: uuid('account_id')
     .notNull()
     .references(() => bankAccount.id, { onDelete: 'cascade' })
@@ -374,10 +373,10 @@ export const creditCardAccounts = pgTable('credit_card_accounts', {
   billingDate: integer('billing_date').notNull().default(1),
 });
 
-export const emis = pgTable(
+export const emis = createTable(
   'emis',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -401,11 +400,8 @@ export const emis = pgTable(
       .notNull()
       .$defaultFn(() => new Date()),
     iafe: numeric('iafe').notNull().default('0'),
-    tags: text('tags')
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
-    additionalAttributes: jsonb('additional_attributes')
+    tags: textList('tags').notNull().default([]),
+    additionalAttributes: json('additional_attributes')
       .$type<EmiAttributes>()
       .notNull()
       .default({}),
@@ -413,12 +409,9 @@ export const emis = pgTable(
   (table) => [index('emis_user_idx').on(table.userId)],
 );
 
-export const recurringPaymentFrequencyEnum = pgEnum(
-  'recurring_payment_frequency',
-  recurringPaymentFrequencies,
-);
+export const recurringPaymentFrequencyEnum = enumColumn(recurringPaymentFrequencies);
 
-export const smsTransactionTypeEnum = pgEnum('sms_transaction_type', [
+export const smsTransactionTypeEnum = enumColumn([
   'income',
   'expense',
   'credit',
@@ -426,18 +419,18 @@ export const smsTransactionTypeEnum = pgEnum('sms_transaction_type', [
   'investment',
 ]);
 
-export const smsTransactionStatusEnum = pgEnum('sms_transaction_status', smsTransactionStatuses);
+export const smsTransactionStatusEnum = enumColumn(smsTransactionStatuses);
 
-export const recurringPayments = pgTable(
+export const recurringPayments = createTable(
   'recurring_payments',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     amount: numeric('amount').notNull(),
-    frequency: recurringPaymentFrequencyEnum().notNull(),
+    frequency: recurringPaymentFrequencyEnum('frequency').notNull(),
     frequencyMultiplier: numeric('frequency_multiplier').notNull().default('1'),
     startDate: timestamp('start_date').notNull(),
     endDate: timestamp('end_date'),
@@ -449,15 +442,15 @@ export const recurringPayments = pgTable(
   (table) => [index('recurring_payments_user_idx').on(table.userId)],
 );
 
-export const smsNotifications = pgTable(
+export const smsNotifications = createTable(
   'sms_notifications',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     amount: numeric('amount').notNull(),
-    type: smsTransactionTypeEnum().notNull(),
+    type: smsTransactionTypeEnum('type').notNull(),
     merchant: text('merchant'),
     reference: text('reference'),
     accountLast4: text('account_last_4'),
@@ -469,8 +462,8 @@ export const smsNotifications = pgTable(
     currency: text('currency').notNull().default('INR'),
     fromAccount: text('from_account'),
     toAccount: text('to_account'),
-    status: smsTransactionStatusEnum().notNull().default('pending'),
-    additionalAttributes: jsonb('additional_attributes')
+    status: smsTransactionStatusEnum('status').notNull().default('pending'),
+    additionalAttributes: json('additional_attributes')
       .$type<SmsAttributes>()
       .notNull()
       .default({}),
@@ -478,16 +471,16 @@ export const smsNotifications = pgTable(
   (table) => [index('sms_notifications_user_idx').on(table.userId)],
 );
 
-export const reportTemplates = pgTable('report_templates', {
-  id: uuid('id').defaultRandom().primaryKey(),
+export const reportTemplates = createTable('report_templates', {
+  id: uuidPrimaryKey(),
   userId: text('user_id')
     .notNull()
     .unique()
     .references(() => user.id, { onDelete: 'cascade' }),
-  inputSchema: jsonb('input_schema').notNull(),
+  inputSchema: json('input_schema').notNull(),
   code: text('code').notNull(),
-  outputSchema: jsonb('output_schema').notNull(),
-  spec: jsonb('spec').notNull(),
+  outputSchema: json('output_schema').notNull(),
+  spec: json('spec').notNull(),
   createdAt: timestamp('created_at')
     .notNull()
     .$defaultFn(() => new Date()),
@@ -496,33 +489,32 @@ export const reportTemplates = pgTable('report_templates', {
     .$defaultFn(() => new Date()),
 });
 
-export const salaryComponentKindEnum = pgEnum('salary_component_kind', ['earning', 'deduction']);
+export const salaryComponentKindEnum = enumColumn(['earning', 'deduction']);
 
-export const salaryComponentFrequencyEnum = pgEnum('salary_component_frequency', [
-  'monthly',
-  'one_time',
-]);
+export const salaryComponentFrequencyEnum = enumColumn(['monthly', 'one_time']);
 
-export const salaryComponentClassificationEnum = pgEnum('salary_component_classification', [
+export const salaryComponentClassificationEnum = enumColumn([
   'regular',
   'tax_withholding',
   'provident_fund',
   'other',
 ]);
 
-export const salaryPayDateRuleEnum = pgEnum('salary_pay_date_rule', ['exact', 'previous_weekday']);
+export const salaryPayDateRuleEnum = enumColumn(['exact', 'previous_weekday']);
 
-export const salaryComponents = pgTable(
+export const salaryComponents = createTable(
   'salary_components',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
-    kind: salaryComponentKindEnum().notNull(),
-    frequency: salaryComponentFrequencyEnum().notNull().default('monthly'),
-    classification: salaryComponentClassificationEnum().notNull().default('regular'),
+    kind: salaryComponentKindEnum('kind').notNull(),
+    frequency: salaryComponentFrequencyEnum('frequency').notNull().default('monthly'),
+    classification: salaryComponentClassificationEnum('classification')
+      .notNull()
+      .default('regular'),
     affectsTaxableIncome: boolean('affects_taxable_income').notNull().default(false),
     proratable: boolean('proratable').notNull().default(true),
     createdAt: timestamp('created_at')
@@ -532,10 +524,10 @@ export const salaryComponents = pgTable(
   (table) => [uniqueIndex('salary_components_user_name_idx').on(table.userId, table.name)],
 );
 
-export const salaryRevisions = pgTable(
+export const salaryRevisions = createTable(
   'salary_revisions',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -550,7 +542,7 @@ export const salaryRevisions = pgTable(
   (table) => [index('salary_revisions_user_effective_idx').on(table.userId, table.effectiveFrom)],
 );
 
-export const salaryRevisionComponents = pgTable(
+export const salaryRevisionComponents = createTable(
   'salary_revision_components',
   {
     revisionId: uuid('revision_id')
@@ -564,10 +556,10 @@ export const salaryRevisionComponents = pgTable(
   (table) => [primaryKey({ columns: [table.revisionId, table.componentId] })],
 );
 
-export const salaryBonuses = pgTable(
+export const salaryBonuses = createTable(
   'salary_bonuses',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -585,10 +577,10 @@ export const salaryBonuses = pgTable(
   (table) => [index('salary_bonuses_user_date_idx').on(table.userId, table.expectedDate)],
 );
 
-export const salaryPayments = pgTable(
+export const salaryPayments = createTable(
   'salary_payments',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -617,10 +609,10 @@ export const salaryPayments = pgTable(
   ],
 );
 
-export const salaryPaymentComponents = pgTable(
+export const salaryPaymentComponents = createTable(
   'salary_payment_components',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     paymentId: uuid('payment_id')
       .notNull()
       .references(() => salaryPayments.id, { onDelete: 'cascade' }),
@@ -629,15 +621,17 @@ export const salaryPaymentComponents = pgTable(
     }),
     bonusId: uuid('bonus_id').references(() => salaryBonuses.id, { onDelete: 'set null' }),
     name: text('name').notNull(),
-    kind: salaryComponentKindEnum().notNull(),
-    classification: salaryComponentClassificationEnum().notNull().default('regular'),
+    kind: salaryComponentKindEnum('kind').notNull(),
+    classification: salaryComponentClassificationEnum('classification')
+      .notNull()
+      .default('regular'),
     affectsTaxableIncome: boolean('affects_taxable_income').notNull().default(false),
     amount: numeric('amount').notNull(),
   },
   (table) => [index('salary_payment_components_payment_idx').on(table.paymentId)],
 );
 
-export const salaryTaxSettings = pgTable(
+export const salaryTaxSettings = createTable(
   'salary_tax_settings',
   {
     userId: text('user_id')
@@ -654,16 +648,12 @@ export const salaryTaxSettings = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.financialYearStart] })],
 );
 
-export const budgetIncomeDestinationEnum = pgEnum('budget_income_destination', [
-  'waterfall',
-  'line',
-  'excluded',
-]);
+export const budgetIncomeDestinationEnum = enumColumn(['waterfall', 'line', 'excluded']);
 
-export const budgetYears = pgTable(
+export const budgetYears = createTable(
   'budget_years',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -681,7 +671,7 @@ export const budgetYears = pgTable(
   (table) => [index('budget_years_user_idx').on(table.userId)],
 );
 
-export const budgetAllocationKindEnum = pgEnum('budget_allocation_kind', [
+export const budgetAllocationKindEnum = enumColumn([
   'monthly',
   'annual',
   'residual',
@@ -689,16 +679,16 @@ export const budgetAllocationKindEnum = pgEnum('budget_allocation_kind', [
   'schedule',
 ]);
 
-export const budgetLines = pgTable(
+export const budgetLines = createTable(
   'budget_lines',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     budgetYearId: uuid('budget_year_id')
       .notNull()
       .references(() => budgetYears.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     position: integer('position').notNull(),
-    rule: jsonb('rule').$type<StoredBudgetRule>().notNull().default({}),
+    rule: json('rule').$type<StoredBudgetRule>().notNull().default({}),
     allocationKind: budgetAllocationKindEnum('allocation_kind').notNull(),
     allocationAmount: numeric('allocation_amount').notNull().default('0'),
     discretionary: boolean('discretionary').notNull().default(true),
@@ -710,20 +700,16 @@ export const budgetLines = pgTable(
   (table) => [index('budget_lines_year_position_idx').on(table.budgetYearId, table.position)],
 );
 
-export const budgetIncomeSourceEnum = pgEnum('budget_income_source', [
-  'statements',
-  'pending_salary',
-  'pending_bonus',
-]);
+export const budgetIncomeSourceEnum = enumColumn(['statements', 'pending_salary', 'pending_bonus']);
 
-export const budgetIncomeLines = pgTable('budget_income_lines', {
-  id: uuid('id').defaultRandom().primaryKey(),
+export const budgetIncomeLines = createTable('budget_income_lines', {
+  id: uuidPrimaryKey(),
   budgetYearId: uuid('budget_year_id')
     .notNull()
     .references(() => budgetYears.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   position: integer('position').notNull(),
-  rule: jsonb('rule').$type<StoredBudgetRule>().notNull().default({}),
+  rule: json('rule').$type<StoredBudgetRule>().notNull().default({}),
   source: budgetIncomeSourceEnum('source').notNull().default('statements'),
   destination: budgetIncomeDestinationEnum('destination').notNull(),
   destinationLineId: uuid('destination_line_id').references(() => budgetLines.id, {
@@ -734,12 +720,12 @@ export const budgetIncomeLines = pgTable('budget_income_lines', {
     .$defaultFn(() => new Date()),
 });
 
-export const balanceCheckSourceEnum = pgEnum('balance_check_source', balanceCheckSources);
+export const balanceCheckSourceEnum = enumColumn(balanceCheckSources);
 
-export const accountBalanceChecks = pgTable(
+export const accountBalanceChecks = createTable(
   'account_balance_checks',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -749,7 +735,7 @@ export const accountBalanceChecks = pgTable(
     checkedAt: timestamp('checked_at').notNull(),
     balance: numeric('balance').notNull(),
     note: text('note'),
-    source: balanceCheckSourceEnum().notNull().default('manual'),
+    source: balanceCheckSourceEnum('source').notNull().default('manual'),
     createdAt: timestamp('created_at')
       .notNull()
       .$defaultFn(() => new Date()),
@@ -760,10 +746,10 @@ export const accountBalanceChecks = pgTable(
   ],
 );
 
-export const emailInboxes = pgTable(
+export const emailInboxes = createTable(
   'email_inboxes',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -780,11 +766,11 @@ export const emailInboxes = pgTable(
     uniqueIndex('email_inboxes_token_idx').on(table.token),
     uniqueIndex('email_inboxes_active_user_idx')
       .on(table.userId)
-      .where(sql`${table.revokedAt} is null`),
+      .where(sql`revoked_at IS NULL`),
   ],
 );
 
-export const inboundEmailStatusEnum = pgEnum('inbound_email_status', inboundEmailStatuses);
+export const inboundEmailStatusEnum = enumColumn(inboundEmailStatuses);
 
 export type EmailImportOutcome =
   'imported' | 'duplicate' | 'password' | 'account' | 'not_statement' | 'failed';
@@ -797,10 +783,10 @@ export type InboundEmailAttachment = {
   importId?: string;
 };
 
-export const inboundEmails = pgTable(
+export const inboundEmails = createTable(
   'inbound_emails',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -816,9 +802,9 @@ export const inboundEmails = pgTable(
     dmarcVerdict: text('dmarc_verdict').notNull(),
     spamVerdict: text('spam_verdict').notNull(),
     virusVerdict: text('virus_verdict').notNull(),
-    status: inboundEmailStatusEnum().notNull(),
+    status: inboundEmailStatusEnum('status').notNull(),
     rejectReason: text('reject_reason'),
-    attachments: jsonb('attachments').$type<InboundEmailAttachment[]>().notNull().default([]),
+    attachments: json('attachments').$type<InboundEmailAttachment[]>().notNull().default([]),
     objectKey: text('object_key'),
   },
   (table) => [
@@ -827,9 +813,9 @@ export const inboundEmails = pgTable(
   ],
 );
 
-export const statementImportSourceEnum = pgEnum('statement_import_source', statementImportSources);
+export const statementImportSourceEnum = enumColumn(statementImportSources);
 
-export const statementImportStatusEnum = pgEnum('statement_import_status', statementImportStatuses);
+export const statementImportStatusEnum = enumColumn(statementImportStatuses);
 
 export type StatementImportRow = {
   date: string;
@@ -868,34 +854,34 @@ export type StatementImportCheck = {
   likelyNext: number;
 };
 
-export const statementImports = pgTable(
+export const statementImports = createTable(
   'statement_imports',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     accountId: uuid('account_id')
       .notNull()
       .references(() => bankAccount.id, { onDelete: 'cascade' }),
-    source: statementImportSourceEnum().notNull(),
+    source: statementImportSourceEnum('source').notNull(),
     inboundEmailId: uuid('inbound_email_id').references(() => inboundEmails.id, {
       onDelete: 'set null',
     }),
     fileName: text('file_name').notNull(),
     fileHash: text('file_hash').notNull(),
     issuer: text('issuer').notNull(),
-    periodStart: date('period_start', { mode: 'string' }).notNull(),
-    periodEnd: date('period_end', { mode: 'string' }).notNull(),
-    statementDate: date('statement_date', { mode: 'string' }),
+    periodStart: date('period_start').notNull(),
+    periodEnd: date('period_end').notNull(),
+    statementDate: date('statement_date'),
     openingBalance: numeric('opening_balance'),
     closingBalance: numeric('closing_balance'),
     totalDue: numeric('total_due'),
-    rows: jsonb('rows').$type<StatementImportRow[]>().notNull(),
-    summary: jsonb('summary').$type<StatementImportSummary>().notNull(),
-    outcome: jsonb('outcome').$type<StatementImportOutcome>(),
-    check: jsonb('check').$type<StatementImportCheck>(),
-    status: statementImportStatusEnum().notNull().default('review'),
+    rows: json('rows').$type<StatementImportRow[]>().notNull(),
+    summary: json('summary').$type<StatementImportSummary>().notNull(),
+    outcome: json('outcome').$type<StatementImportOutcome>(),
+    check: json('check').$type<StatementImportCheck>(),
+    status: statementImportStatusEnum('status').notNull().default('review'),
     createdAt: timestamp('created_at')
       .notNull()
       .$defaultFn(() => new Date()),
@@ -908,10 +894,10 @@ export const statementImports = pgTable(
   ],
 );
 
-export const statementImportLinks = pgTable(
+export const statementImportLinks = createTable(
   'statement_import_links',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     importId: uuid('import_id')
       .notNull()
       .references(() => statementImports.id, { onDelete: 'cascade' }),
@@ -926,12 +912,12 @@ export const statementImportLinks = pgTable(
     index('statement_import_links_self_transfer_idx').on(table.selfTransferId),
     check(
       'statement_import_links_one_target',
-      sql`num_nonnulls(${table.statementId}, ${table.selfTransferId}) = 1`,
+      sql`(${table.statementId} IS NULL) <> (${table.selfTransferId} IS NULL)`,
     ),
   ],
 );
 
-export const statementSources = pgTable('statement_sources', {
+export const statementSources = createTable('statement_sources', {
   accountId: uuid('account_id')
     .primaryKey()
     .references(() => bankAccount.id, { onDelete: 'cascade' }),
@@ -946,7 +932,7 @@ export const statementSources = pgTable('statement_sources', {
     .$defaultFn(() => new Date()),
 });
 
-export const mutualFundSchemes = pgTable('mutual_fund_schemes', {
+export const mutualFundSchemes = createTable('mutual_fund_schemes', {
   schemeCode: text('scheme_code').primaryKey(),
   providerId: text('provider_id'),
   schemeName: text('scheme_name').notNull(),
@@ -957,15 +943,15 @@ export const mutualFundSchemes = pgTable('mutual_fund_schemes', {
   aumCrore: numeric('aum_crore'),
   benchmark: text('benchmark'),
   portfolioTurnover: numeric('portfolio_turnover'),
-  returnStats: jsonb('return_stats'),
+  returnStats: json('return_stats'),
   portfolioDate: timestamp('portfolio_date'),
   fetchedAt: timestamp('fetched_at').notNull(),
 });
 
-export const mutualFundHoldings = pgTable(
+export const mutualFundHoldings = createTable(
   'mutual_fund_holdings',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     schemeCode: text('scheme_code')
       .notNull()
       .references(() => mutualFundSchemes.schemeCode, { onDelete: 'cascade' }),
@@ -981,7 +967,7 @@ export const mutualFundHoldings = pgTable(
   (table) => [index('mutual_fund_holdings_scheme_idx').on(table.schemeCode)],
 );
 
-export const stockProfiles = pgTable('stock_profiles', {
+export const stockProfiles = createTable('stock_profiles', {
   stockRef: text('stock_ref').primaryKey(),
   name: text('name'),
   industry: text('industry'),
@@ -991,18 +977,18 @@ export const stockProfiles = pgTable('stock_profiles', {
   fetchedAt: timestamp('fetched_at').notNull(),
 });
 
-export const marketInstruments = pgTable('market_instruments', {
+export const marketInstruments = createTable('market_instruments', {
   instrumentKey: text('instrument_key').primaryKey(),
   name: text('name'),
   nameFetchedAt: timestamp('name_fetched_at'),
-  quote: jsonb('quote'),
+  quote: json('quote'),
   quoteFetchedAt: timestamp('quote_fetched_at'),
   historyStart: date('history_start'),
   historyEnd: date('history_end'),
   historySyncedAt: timestamp('history_synced_at'),
 });
 
-export const marketPrices = pgTable(
+export const marketPrices = createTable(
   'market_prices',
   {
     instrumentKey: text('instrument_key').notNull(),
@@ -1012,16 +998,16 @@ export const marketPrices = pgTable(
   (table) => [primaryKey({ columns: [table.instrumentKey, table.day] })],
 );
 
-export const dataImports = pgTable(
+export const dataImports = createTable(
   'data_imports',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     exportId: uuid('export_id').notNull(),
     exportedAt: timestamp('exported_at').notNull(),
-    counts: jsonb('counts').$type<Record<string, number>>().notNull(),
+    counts: json('counts').$type<Record<string, number>>().notNull(),
     createdAt: timestamp('created_at')
       .notNull()
       .$defaultFn(() => new Date()),
@@ -1029,10 +1015,10 @@ export const dataImports = pgTable(
   (table) => [uniqueIndex('data_imports_user_export_idx').on(table.userId, table.exportId)],
 );
 
-export const attachments = pgTable(
+export const attachments = createTable(
   'attachments',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: uuidPrimaryKey(),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -1045,7 +1031,7 @@ export const attachments = pgTable(
     mimeType: text('mime_type').notNull(),
     size: integer('size').notNull(),
     sha256: text('sha256').notNull(),
-    reading: jsonb('reading').$type<AttachmentReading>(),
+    reading: json('reading').$type<AttachmentReading>(),
     text: text('text'),
     createdAt: timestamp('created_at')
       .notNull()
@@ -1057,7 +1043,12 @@ export const attachments = pgTable(
     uniqueIndex('attachments_user_sha_idx').on(table.userId, table.sha256),
     check(
       'attachments_target_check',
-      sql`num_nonnulls(${table.statementId}, ${table.smsNotificationId}) >= 1`,
+      sql`${table.statementId} IS NOT NULL OR ${table.smsNotificationId} IS NOT NULL`,
     ),
   ],
 );
+
+export const writeVersions = createTable('write_versions', {
+  userId: text('user_id').primaryKey(),
+  version: integer('version').notNull(),
+});

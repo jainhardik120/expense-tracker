@@ -1,8 +1,10 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { emailInboxes, inboundEmails } from '@/db/schema';
-import { type Database, lockUser } from '@/lib/db';
+import { atomic } from '@/db/atomic';
+import { isPresent } from '@/db/expressions';
+import { emailInboxes, inboundEmails, statementImports } from '@/db/schema';
+import { type Database } from '@/lib/db';
 import { env } from '@/lib/env';
 import logger from '@/lib/logger';
 import {
@@ -15,7 +17,6 @@ import { deleteObject } from '@/server/helpers/inbound-email/storage';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 
 const RECENT_EMAILS = 100;
-const INBOX_LOCK = 'email-inbox';
 
 const requireDomain = () => {
   if (inboundDomain() === null) {
@@ -68,33 +69,33 @@ export const emailForwardingRouter = createTRPCRouter({
   }),
   enable: protectedProcedure.mutation(({ ctx }) => {
     requireDomain();
-    return ctx.db.transaction(async (tx) => {
-      await lockUser(tx, INBOX_LOCK, ctx.user.id);
-      const existing = await getActiveInbox(tx, ctx.user.id);
+    return atomic(ctx.db, ctx.user.id, async (queue) => {
+      const existing = await getActiveInbox(ctx.db, ctx.user.id);
       if (existing !== null) {
-        return { id: existing.id };
+        return () => ({ id: existing.id });
       }
-      const [created] = await createInbox(tx, ctx.user.id);
-      return { id: created.id };
+      const created = queue(createInbox(ctx.db, ctx.user.id));
+      return () => ({ id: created.rows()[0].id });
     });
   }),
   rotate: protectedProcedure.mutation(({ ctx }) => {
     requireDomain();
-    return ctx.db.transaction(async (tx) => {
-      await lockUser(tx, INBOX_LOCK, ctx.user.id);
-      await revokeActive(tx, ctx.user.id);
-      const [created] = await createInbox(tx, ctx.user.id);
-      return { id: created.id };
+    return atomic(ctx.db, ctx.user.id, (queue) => {
+      queue(revokeActive(ctx.db, ctx.user.id));
+      const created = queue(createInbox(ctx.db, ctx.user.id));
+      return Promise.resolve(() => ({ id: created.rows()[0].id }));
     });
   }),
   disconnect: protectedProcedure.mutation(async ({ ctx }) => {
-    const removed = await ctx.db.transaction(async (tx) => {
-      await lockUser(tx, INBOX_LOCK, ctx.user.id);
-      await revokeActive(tx, ctx.user.id);
-      return tx
-        .delete(inboundEmails)
-        .where(eq(inboundEmails.userId, ctx.user.id))
-        .returning({ objectKey: inboundEmails.objectKey });
+    const removed = await atomic(ctx.db, ctx.user.id, (queue) => {
+      queue(revokeActive(ctx.db, ctx.user.id));
+      const deleted = queue(
+        ctx.db
+          .delete(inboundEmails)
+          .where(eq(inboundEmails.userId, ctx.user.id))
+          .returning({ objectKey: inboundEmails.objectKey }),
+      );
+      return Promise.resolve(deleted.rows);
     });
     await removeStoredCopies(removed.map((row) => row.objectKey));
   }),
@@ -108,29 +109,41 @@ export const emailForwardingRouter = createTRPCRouter({
       await removeStoredCopies(removed.map((row) => row.objectKey));
       return removed.length;
     }),
-  listEmails: protectedProcedure.query(({ ctx }) =>
-    ctx.db
-      .select({
-        id: inboundEmails.id,
-        receivedAt: inboundEmails.receivedAt,
-        fromAddress: inboundEmails.fromAddress,
-        subject: inboundEmails.subject,
-        status: inboundEmails.status,
-        rejectReason: inboundEmails.rejectReason,
-        dkimVerdict: inboundEmails.dkimVerdict,
-        dmarcVerdict: inboundEmails.dmarcVerdict,
-        attachments: inboundEmails.attachments,
-        storedRaw: sql<boolean>`${inboundEmails.objectKey} IS NOT NULL`,
-        statementImports: sql<
-          Array<{ id: string; status: 'review' | 'applied' | 'discarded' }>
-        >`COALESCE((
-          SELECT json_agg(json_build_object('id', i.id, 'status', i.status))
-          FROM statement_imports i WHERE i.inbound_email_id = "inbound_emails"."id"
-        ), '[]'::json)`,
-      })
-      .from(inboundEmails)
-      .where(eq(inboundEmails.userId, ctx.user.id))
-      .orderBy(desc(inboundEmails.receivedAt))
-      .limit(RECENT_EMAILS),
-  ),
+  listEmails: protectedProcedure.query(async ({ ctx }) => {
+    const [emails, imports] = await Promise.all([
+      ctx.db
+        .select({
+          id: inboundEmails.id,
+          receivedAt: inboundEmails.receivedAt,
+          fromAddress: inboundEmails.fromAddress,
+          subject: inboundEmails.subject,
+          status: inboundEmails.status,
+          rejectReason: inboundEmails.rejectReason,
+          dkimVerdict: inboundEmails.dkimVerdict,
+          dmarcVerdict: inboundEmails.dmarcVerdict,
+          attachments: inboundEmails.attachments,
+          storedRaw: isPresent(inboundEmails.objectKey),
+        })
+        .from(inboundEmails)
+        .where(eq(inboundEmails.userId, ctx.user.id))
+        .orderBy(desc(inboundEmails.receivedAt))
+        .limit(RECENT_EMAILS),
+      ctx.db
+        .select({
+          id: statementImports.id,
+          status: statementImports.status,
+          inboundEmailId: statementImports.inboundEmailId,
+        })
+        .from(statementImports)
+        .where(
+          and(eq(statementImports.userId, ctx.user.id), isNotNull(statementImports.inboundEmailId)),
+        ),
+    ]);
+    return emails.map((email) => ({
+      ...email,
+      statementImports: imports
+        .filter((entry) => entry.inboundEmailId === email.id)
+        .map(({ id, status }) => ({ id, status })),
+    }));
+  }),
 });

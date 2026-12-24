@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
 
+import { checkReferencesAtEnd, insertionOrder, type Query, runTogether } from '@/db/dialect';
+import { insertAll } from '@/db/insert-all';
+import { dataImports } from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
 
@@ -16,94 +19,84 @@ import {
   encodeTables,
   lookup,
 } from './codec';
-import { transferTables, type TransferColumn, type TransferTable } from './tables';
+import { transferTables, type TransferTable } from './tables';
 
-const COMMA = sql`, `;
+const MICROS_PER_MILLI = 1000;
 
-const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
-const valueExpression = (column: TransferColumn) => {
-  const name = quote(column.name);
-  if (column.kind === 'timestamp') {
-    return `(extract(epoch from ${name}) * 1000000)::bigint`;
+const ownedRows = (db: Database, table: TransferTable, userId: string): SQL => {
+  if (table.scope !== null) {
+    const { column, parentId, parentUserId } = table.scope;
+    return inArray(
+      column,
+      db.select({ id: parentId }).from(parentId.table).where(eq(parentUserId, userId)),
+    );
   }
-  if (column.kind === 'numeric') {
-    return `${name}::text`;
+  if (table.userColumn === null) {
+    throw new Error(`${table.name} does not belong to a user`);
   }
-  return name;
+  return eq(table.userColumn, userId);
 };
 
-const scopeCondition = (table: TransferTable, userId: string): SQL => {
-  if (table.scope === null) {
-    return sql`${sql.raw(quote('user_id'))} = ${userId}`;
-  }
-  return sql`${sql.raw(quote(table.scope.column))} IN (SELECT "id" FROM ${sql.raw(
-    quote(table.scope.parent),
-  )} WHERE "user_id" = ${userId})`;
+const toExported = (value: unknown) =>
+  value instanceof Date ? value.getTime() * MICROS_PER_MILLI : value;
+
+const readRows = (table: TransferTable, rows: unknown[]) =>
+  (rows as Record<string, unknown>[]).map((row) =>
+    table.columns.map((column) => toExported(row[column.key])),
+  );
+
+const selectAll = (db: Database, table: TransferTable, userId: string) => {
+  return db
+    .select(Object.fromEntries(table.columns.map(({ key, column }) => [key, column])))
+    .from(table.table)
+    .where(ownedRows(db, table, userId))
+    .orderBy(...(table.orderBy === null ? [] : [asc(table.orderBy)]), insertionOrder(table.table));
 };
 
-const tableRows = (table: TransferTable, userId: string): SQL => {
-  const values = table.columns.map(valueExpression).join(', ');
-  const order = table.orderBy === null ? '' : ` ORDER BY ${quote(table.orderBy)}`;
-  return sql`(SELECT coalesce(json_agg(json_build_array(${sql.raw(values)})${sql.raw(
-    order,
-  )}), '[]'::json) FROM ${sql.raw(quote(table.name))} WHERE ${scopeCondition(table, userId)})`;
+const loadTables = async (db: Database, tables: TransferTable[], userId: string) => {
+  const results = await runTogether(
+    db,
+    tables.map((table) => selectAll(db, table, userId)),
+  );
+  return Object.fromEntries(
+    tables.map((table, index) => [table.name, readRows(table, results[index])]),
+  );
 };
 
 export const exportUserData = instrumentedFunction(
   'exportUserData',
-  async (db: Database, userId: string): Promise<ExportFile> => {
-    const pairs = transferTables.map(
-      (table) => sql`${table.name}::text, ${tableRows(table, userId)}`,
-    );
-    const result = await db.execute<{ data: Partial<Record<string, unknown[][]>> }>(
-      sql`SELECT json_build_object(${sql.join(pairs, COMMA)}) AS data`,
-    );
-    return {
-      format: EXPORT_FORMAT,
-      version: EXPORT_VERSION,
-      exportId: randomUUID(),
-      exportedAt: new Date().toISOString(),
-      tables: encodeTables(result.rows.at(0)?.data ?? {}),
-    };
-  },
+  async (db: Database, userId: string): Promise<ExportFile> => ({
+    format: EXPORT_FORMAT,
+    version: EXPORT_VERSION,
+    exportId: randomUUID(),
+    exportedAt: new Date().toISOString(),
+    tables: encodeTables(await loadTables(db, transferTables, userId)),
+  }),
 );
-
-const existingRowsQuery = (table: TransferTable, userId: string): SQL => {
-  const idColumn = table.columns.find((column) => column.isId);
-  const keyColumns = (table.conflict?.key ?? []).map((name) => {
-    const column = table.columns.find((entry) => entry.name === name);
-    return column === undefined ? quote(name) : valueExpression(column);
-  });
-  const values = [idColumn === undefined ? 'NULL' : quote(idColumn.name), ...keyColumns];
-  return sql`(SELECT coalesce(json_agg(json_build_array(${sql.raw(values.join(', '))})), '[]'::json) FROM ${sql.raw(
-    quote(table.name),
-  )} WHERE "user_id" = ${userId})`;
-};
 
 const loadExisting = async (db: Database, userId: string, exportId: string) => {
   const conflictTables = transferTables.filter((table) => table.conflict !== null);
-  const pairs = conflictTables.map(
-    (table) => sql`${table.name}::text, ${existingRowsQuery(table, userId)}`,
-  );
-  const result = await db.execute<{
-    data: Partial<Record<string, unknown[][]>>;
-    already_imported: boolean;
-  }>(
-    sql`SELECT json_build_object(${sql.join(pairs, COMMA)}) AS data,
-      EXISTS (SELECT 1 FROM "data_imports" WHERE "user_id" = ${userId} AND "export_id" = ${exportId}) AS already_imported`,
-  );
-  const row = result.rows.at(0);
+  const [stored, imports] = await Promise.all([
+    loadTables(db, conflictTables, userId),
+    db
+      .select({ id: dataImports.id })
+      .from(dataImports)
+      .where(and(eq(dataImports.userId, userId), eq(dataImports.exportId, exportId))),
+  ]);
   const existing: ExistingRows = {};
   for (const table of conflictTables) {
+    const idIndex = table.columns.findIndex((column) => column.isId);
+    const keyIndexes = (table.conflict?.key ?? []).map((name) =>
+      table.columns.findIndex((column) => column.name === name),
+    );
     existing[table.name] = new Map(
-      (row?.data[table.name] ?? []).map(([id, ...key]) => [
-        conflictKey(key),
-        typeof id === 'string' ? id : null,
+      stored[table.name].map((row) => [
+        conflictKey(keyIndexes.map((index) => row[index])),
+        idIndex === -1 ? null : String(row[idIndex]),
       ]),
     );
   }
-  return { existing, alreadyImported: row?.already_imported ?? false };
+  return { existing, alreadyImported: imports.length > 0 };
 };
 
 export type ImportSummary = {
@@ -112,34 +105,41 @@ export type ImportSummary = {
   counts: ImportPlan['counts'];
 };
 
-const insertStatement = (plan: ImportPlan, file: ExportFile, userId: string): SQL => {
-  const steps: SQL[] = [sql`"payload" AS (SELECT ${JSON.stringify(plan.rows)}::jsonb AS "doc")`];
-  for (const table of transferTables) {
-    const first = lookup(plan.rows, table.name)?.at(0);
-    if (first === undefined) {
-      continue;
-    }
-    const columns = Object.keys(first).map(quote).join(', ');
-    const alias = quote(`i_${table.name}`);
-    steps.push(
-      sql`${sql.raw(alias)} AS (INSERT INTO ${sql.raw(quote(table.name))} (${sql.raw(
-        columns,
-      )}) SELECT ${sql.raw(columns)} FROM "payload", jsonb_populate_recordset(NULL::${sql.raw(
-        quote(table.name),
-      )}, "payload"."doc" -> ${table.name}::text))`,
-    );
-  }
-  const counts = Object.fromEntries(
-    Object.entries(plan.counts).map(([name, count]) => [name, count.imported]),
-  );
-  steps.push(
-    sql`"i_data_imports" AS (INSERT INTO "data_imports" ("user_id", "export_id", "exported_at", "counts", "created_at")
-      VALUES (${userId}, ${file.exportId}, ${file.exportedAt}::timestamptz AT TIME ZONE 'UTC', ${JSON.stringify(
-        counts,
-      )}::jsonb, now() AT TIME ZONE 'UTC'))`,
-  );
-  return sql`WITH ${sql.join(steps, COMMA)} SELECT 1`;
+const insertQueries = (db: Database, table: TransferTable, plan: ImportPlan, userId: string) => {
+  const planned = lookup(plan.rows, table.name) ?? [];
+  const columns = table.columns.filter((column) => Object.hasOwn(planned[0] ?? {}, column.name));
+  const rows = planned.map((row) => ({
+    ...(table.ownedByUser ? { userId } : {}),
+    ...Object.fromEntries(
+      columns.map(({ key, name, kind }) => {
+        const value = row[name];
+        return [
+          key,
+          kind === 'timestamp' && typeof value === 'string' ? new Date(`${value}Z`) : value,
+        ];
+      }),
+    ),
+  }));
+  return insertAll(db, table.table, rows);
 };
+
+const importQueries = (
+  db: Database,
+  plan: ImportPlan,
+  file: ExportFile,
+  userId: string,
+): Query[] => [
+  checkReferencesAtEnd(db),
+  ...transferTables.flatMap((table) => insertQueries(db, table, plan, userId)),
+  db.insert(dataImports).values({
+    userId,
+    exportId: file.exportId,
+    exportedAt: new Date(file.exportedAt),
+    counts: Object.fromEntries(
+      Object.entries(plan.counts).map(([name, count]) => [name, count.imported]),
+    ),
+  }),
+];
 
 export const importUserData = instrumentedFunction(
   'importUserData',
@@ -152,7 +152,7 @@ export const importUserData = instrumentedFunction(
     const { existing, alreadyImported } = await loadExisting(db, userId, file.exportId);
     const plan = planImport(file, { userId, existing, newId: randomUUID });
     if (!options.dryRun && !alreadyImported) {
-      await db.execute(insertStatement(plan, file, userId));
+      await runTogether(db, importQueries(db, plan, file, userId));
     }
     return { alreadyImported, exportedAt: file.exportedAt, counts: plan.counts };
   },

@@ -1,22 +1,15 @@
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { isDuplicateError } from '@/db/dialect';
 import { accountBalanceChecks } from '@/db/schema';
 import { assertOwnsAccountsAndFriends } from '@/server/helpers/account';
 import { getBalanceChecks } from '@/server/helpers/balance-checks';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import { balanceCheckSchema } from '@/types';
 
-const DUPLICATE_CHECK = 'account_balance_checks_account_time_idx';
-
 const friendlyDuplicate = (error: unknown): never => {
-  const cause: unknown = error instanceof Error ? error.cause : undefined;
-  if (
-    typeof cause === 'object' &&
-    cause !== null &&
-    'constraint' in cause &&
-    cause.constraint === DUPLICATE_CHECK
-  ) {
+  if (isDuplicateError(error)) {
     throw new Error('This account already has a check at that exact time');
   }
   throw error;

@@ -1,9 +1,8 @@
-import { fromZonedTime } from 'date-fns-tz';
 import { Decimal } from 'decimal.js';
-import { and, eq, sql, inArray, isNotNull, type SQL, gte, lt, type Subquery } from 'drizzle-orm';
-import { type PgTable, unionAll } from 'drizzle-orm/pg-core';
-import { type PgViewBase } from 'drizzle-orm/pg-core/view-base';
+import { and, eq, sql, inArray, isNotNull, type SQL, type SQLWrapper } from 'drizzle-orm';
 
+import { asPeriodUnit, localPeriodStart, unionAll } from '@/db/dialect';
+import { totalOf } from '@/db/expressions';
 import { reportBoundaries, selfTransferStatements, splits, statements } from '@/db/schema';
 import { isValidTimeZone } from '@/lib/date';
 import { type Database } from '@/lib/db';
@@ -27,14 +26,10 @@ import { getAccounts, getFriends } from './account';
 type AggregationArguments = {
   db: Pick<Database, 'select'>;
   userId: string;
-  selectColumns?: Record<string, SQL>;
-  aggregationBy?: SQL[];
+  periodStart?: (createdAt: SQLWrapper) => SQL<Date>;
+  byCategory?: boolean;
   start?: Date;
   end?: Date;
-  extraJoin?: {
-    table: PgTable | Subquery | PgViewBase | SQL;
-    on: SQL | undefined;
-  };
   extraConditions?: SQL[];
 };
 
@@ -132,6 +127,22 @@ export const getFinalBalancesFromFriendStatements = (
   };
 };
 
+const PERIOD_START = 'period_start';
+
+const groupingColumns = (
+  { periodStart, byCategory = false }: AggregationArguments,
+  createdAt: SQLWrapper,
+) => ({
+  select: {
+    ...(periodStart === undefined ? {} : { periodStart: periodStart(createdAt).as(PERIOD_START) }),
+    ...(byCategory ? { category: statements.category } : {}),
+  },
+  by: [
+    ...(periodStart === undefined ? [] : [sql`${sql.identifier(PERIOD_START)}`]),
+    ...(byCategory ? [statements.category] : []),
+  ],
+});
+
 const selfTransfersUnionQuery = (db: Pick<Database, 'select'>, conditions: SQL[]) =>
   unionAll(
     db
@@ -152,129 +163,76 @@ const selfTransfersUnionQuery = (db: Pick<Database, 'select'>, conditions: SQL[]
       .where(and(...conditions)),
   ).as('union_query');
 
-const aggregatedStatementsSummary = (aggregationArguments: AggregationArguments) => {
-  const {
-    db,
-    userId,
-    selectColumns = {},
-    aggregationBy = [],
-    start,
-    end,
-    extraJoin,
-    extraConditions = [],
-  } = aggregationArguments;
-  const conditions = [...buildQueryConditions(statements, userId, start, end), ...extraConditions];
-  const query = db
+const statementConditions = (
+  { userId, start, end, extraConditions = [] }: AggregationArguments,
+  source: typeof statements | typeof selfTransferStatements = statements,
+) => [...buildQueryConditions(source, userId, start, end), ...extraConditions];
+
+const aggregatedStatementsSummary = (input: AggregationArguments) => {
+  const grouping = groupingColumns(input, statements.createdAt);
+  return input.db
     .select({
-      ...selectColumns,
+      ...grouping.select,
       accountId: statements.accountId,
       statementKind: statements.statementKind,
-      totalAmount: sql<number>`COALESCE(SUM(${statements.amount}), 0)`.mapWith(Number),
+      totalAmount: totalOf(statements.amount),
     })
     .from(statements)
-    .$dynamic();
-  if (extraJoin !== undefined) {
-    query.innerJoin(extraJoin.table, extraJoin.on);
-  }
-  return query
-    .where(and(...conditions))
-    .groupBy(...aggregationBy, statements.accountId, statements.statementKind)
-    .orderBy(...aggregationBy, statements.accountId, statements.statementKind);
+    .where(and(...statementConditions(input)))
+    .groupBy(...grouping.by, statements.accountId, statements.statementKind)
+    .orderBy(...grouping.by, statements.accountId, statements.statementKind);
 };
 
-const aggregatedFriendsData = (aggregationArguments: AggregationArguments) => {
-  const {
-    db,
-    userId,
-    selectColumns = {},
-    aggregationBy = [],
-    start,
-    end,
-    extraJoin,
-    extraConditions = [],
-  } = aggregationArguments;
-  const conditions = [...buildQueryConditions(statements, userId, start, end), ...extraConditions];
-  const query = db
+const aggregatedFriendsData = (input: AggregationArguments) => {
+  const grouping = groupingColumns(input, statements.createdAt);
+  return input.db
     .select({
-      ...selectColumns,
+      ...grouping.select,
       friendId: statements.friendId,
       statementKind: statements.statementKind,
-      totalAmount: sql<number>`COALESCE(SUM(${statements.amount}), 0)`.mapWith(Number),
+      totalAmount: totalOf(statements.amount),
     })
     .from(statements)
-    .$dynamic();
-  if (extraJoin !== undefined) {
-    query.innerJoin(extraJoin.table, extraJoin.on);
-  }
-  return query
     .where(
       and(
-        ...conditions,
+        ...statementConditions(input),
         inArray(statements.statementKind, ['friend_transaction', 'expense']),
         isNotNull(statements.friendId),
       ),
     )
-    .groupBy(...aggregationBy, statements.friendId, statements.statementKind)
-    .orderBy(...aggregationBy, statements.friendId, statements.statementKind);
+    .groupBy(...grouping.by, statements.friendId, statements.statementKind)
+    .orderBy(...grouping.by, statements.friendId, statements.statementKind);
 };
 
-const aggregatedSplitsData = (aggregationArguments: AggregationArguments) => {
-  const {
-    db,
-    userId,
-    selectColumns = {},
-    aggregationBy = [],
-    start,
-    end,
-    extraJoin,
-    extraConditions = [],
-  } = aggregationArguments;
-  const conditions = [
-    eq(splits.userId, userId),
-    ...buildQueryConditions(statements, userId, start, end),
-    ...extraConditions,
-  ];
-  const query = db
+const aggregatedSplitsData = (input: AggregationArguments) => {
+  const grouping = groupingColumns(input, statements.createdAt);
+  return input.db
     .select({
-      ...selectColumns,
+      ...grouping.select,
       friendId: splits.friendId,
-      totalAmount: sql<number>`COALESCE(SUM(${splits.amount}), 0)`.mapWith(Number),
+      totalAmount: totalOf(splits.amount),
     })
     .from(splits)
     .innerJoin(statements, eq(splits.statementId, statements.id))
-    .$dynamic();
-  if (extraJoin !== undefined) {
-    query.innerJoin(extraJoin.table, extraJoin.on);
-  }
-  return query.where(and(...conditions)).groupBy(...aggregationBy, splits.friendId);
+    .where(and(eq(splits.userId, input.userId), ...statementConditions(input)))
+    .groupBy(...grouping.by, splits.friendId);
 };
 
-const aggregatedSelfTransfersData = (aggregationArguments: AggregationArguments) => {
-  const {
-    db,
-    userId,
-    selectColumns = {},
-    aggregationBy = [],
-    start,
-    end,
-    extraJoin,
-  } = aggregationArguments;
-  const conditions = buildQueryConditions(selfTransferStatements, userId, start, end);
-  const unionQuery = selfTransfersUnionQuery(db, conditions);
-  const query = db
+const aggregatedSelfTransfersData = (input: AggregationArguments) => {
+  const unionQuery = selfTransfersUnionQuery(
+    input.db,
+    statementConditions(input, selfTransferStatements),
+  );
+  const grouping = groupingColumns(input, unionQuery.createdAt);
+  return input.db
     .select({
-      ...selectColumns,
+      ...grouping.select,
       accountId: unionQuery.accountId,
-      totalAmount: sql<number>`COALESCE(SUM(${unionQuery.amount}), 0)`.mapWith(Number),
+      totalAmount: totalOf(unionQuery.amount),
     })
     .from(unionQuery)
-    .$dynamic();
-  if (extraJoin !== undefined) {
-    query.innerJoin(extraJoin.table, extraJoin.on);
-  }
-  return query
-    .groupBy(...aggregationBy, unionQuery.accountId)
-    .orderBy(...aggregationBy, unionQuery.accountId);
+    .groupBy(...grouping.by, unionQuery.accountId)
+    .orderBy(...grouping.by, unionQuery.accountId);
 };
 
 const getTransfersSummary = instrumentedFunction(
@@ -574,36 +532,15 @@ export const getRawDataForAggregation = instrumentedFunction(
     if (!isValidTimeZone(timezone)) {
       throw new Error('Invalid time zone');
     }
-    const dateTruncWithTz = (column: string) =>
-      sql<Date>`
-    date_trunc(
-      '${sql.raw(aggregateBy)}',
-      (${sql.raw(column)} AT TIME ZONE 'UTC') AT TIME ZONE '${sql.raw(timezone)}'
-    )
-  `.mapWith((value: string | Date) => {
-        if (value instanceof Date) {
-          return value;
-        }
-        return fromZonedTime(new Date(`${value}`), timezone);
-      });
-    const statementAggregation = dateTruncWithTz('statements.created_at');
-    const selfTransferAggregation = dateTruncWithTz('union_query.created_at');
+    const periodStart = (createdAt: SQLWrapper) =>
+      localPeriodStart(createdAt, asPeriodUnit(aggregateBy), timezone);
     const statementParams = {
       ...params,
-      selectColumns: {
-        periodStart: statementAggregation,
-        category: sql<string>`${statements.category}`,
-      },
-      aggregationBy: [statementAggregation, sql<string>`${statements.category}`],
+      periodStart,
+      byCategory: true,
       extraConditions: statementScope === undefined ? [] : [statementScope],
     };
-    const selfTransferParams = {
-      ...params,
-      selectColumns: {
-        periodStart: selfTransferAggregation,
-      },
-      aggregationBy: [selfTransferAggregation],
-    };
+    const selfTransferParams = { ...params, periodStart };
     const statementData = (await aggregatedStatementsSummary(
       statementParams,
     )) as StatementAggregatedData[];
@@ -793,98 +730,36 @@ export const processAggregatedData = ({
   };
 };
 
+const SPACE = sql` `;
+
+const bucketStart = (createdAt: SQLWrapper, startsNewestFirst: number[]) => {
+  const branches = startsNewestFirst.map((time) => {
+    const start = sql.param(new Date(time), statements.createdAt);
+    return sql`WHEN ${createdAt} >= ${start} THEN ${start}`;
+  });
+  return sql<Date>`CASE ${sql.join(branches, SPACE)} END`.mapWith(statements.createdAt);
+};
+
 export const getRawDataForCustomAggregation = instrumentedFunction(
   'getRawDataForCustomAggregation',
   async (db: Database, userId: string) => {
-    const one = sql`(select 1 as x) as one`;
-    const mapFn = (value: string | Date): Date => {
-      if (value instanceof Date) {
-        return value;
-      }
-      return new Date(`${value}`);
-    };
-    const boundariesCte = db.$with('boundaries').as(
-      db
-        .select({
-          boundary: sql<Date>`(${reportBoundaries.boundaryDate})::timestamptz`
-            .mapWith(mapFn)
-            .as('boundary'),
-        })
-        .from(reportBoundaries)
-        .where(eq(reportBoundaries.userId, userId))
-        .unionAll(
-          db
-            .select({
-              boundary: sql<Date>`to_timestamp(0)::timestamptz`.mapWith(mapFn).as('boundary'),
-            })
-            .from(one),
-        )
-        .unionAll(
-          db
-            .select({
-              boundary: sql<Date>`now()::timestamptz`
-                .mapWith((value: string | Date) => {
-                  if (value instanceof Date) {
-                    return value;
-                  }
-                  return new Date(`${value}`);
-                })
-                .as('boundary'),
-            })
-            .from(one),
-        ),
-    );
-    const dedupCte = db.$with('dedup').as(
-      db
-        .selectDistinct({
-          boundary: boundariesCte.boundary,
-        })
-        .from(boundariesCte),
-    );
-    const bucketsCte = db.$with('buckets').as(
-      db
-        .select({
-          startDate: dedupCte.boundary,
-          endDate: sql`
-          lead(${dedupCte.boundary}) over (order by ${dedupCte.boundary})
-        `
-            .mapWith(mapFn)
-            .as('end_date'),
-        })
-        .from(dedupCte),
-    );
-    const dbWithExtras = db.with(boundariesCte, dedupCte, bucketsCte);
+    const boundaries = await db
+      .select({ boundary: reportBoundaries.boundaryDate })
+      .from(reportBoundaries)
+      .where(eq(reportBoundaries.userId, userId));
+    const times = [0, Date.now(), ...boundaries.map(({ boundary }) => boundary.getTime())];
+    const starts = [...new Set(times)].sort((left, right) => right - left);
+    const [end] = starts;
+    const start = 0;
     const statementParams = {
-      db: dbWithExtras,
+      db,
       userId,
-      selectColumns: {
-        periodStart: sql<Date>`${bucketsCte.startDate}`.mapWith(mapFn),
-        category: sql<string>`${statements.category}`,
-      },
-      aggregationBy: [sql<Date>`${bucketsCte.startDate}`, sql<string>`${statements.category}`],
-      extraJoin: {
-        table: bucketsCte,
-        on: and(
-          gte(statements.createdAt, bucketsCte.startDate),
-          lt(statements.createdAt, bucketsCte.endDate),
-        ),
-      },
+      start: new Date(start),
+      end: new Date(end),
+      periodStart: (createdAt: SQLWrapper) => bucketStart(createdAt, starts),
+      byCategory: true,
     };
-    const selfTransferParams = {
-      db: dbWithExtras,
-      userId,
-      selectColumns: {
-        periodStart: sql<Date>`${bucketsCte.startDate}`.mapWith(mapFn),
-      },
-      aggregationBy: [sql<Date>`${bucketsCte.startDate}`],
-      extraJoin: {
-        table: bucketsCte,
-        on: and(
-          gte(sql`union_query.created_at`, bucketsCte.startDate),
-          lt(sql`union_query.created_at`, bucketsCte.endDate),
-        ),
-      },
-    };
+    const selfTransferParams = { ...statementParams, byCategory: false };
     const statementData = (await aggregatedStatementsSummary(
       statementParams,
     )) as StatementAggregatedData[];

@@ -1,6 +1,5 @@
 import {
   and,
-  asc,
   desc,
   eq,
   getTableColumns,
@@ -17,6 +16,7 @@ import {
 } from 'drizzle-orm';
 
 import { statementAttribute } from '@/db/attribute-sql';
+import { asText, nameOrder } from '@/db/expressions';
 import { bankAccount, creditCardAccounts, emis, recurringPayments, statements } from '@/db/schema';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
@@ -76,11 +76,11 @@ export const getEmis = instrumentedFunction(
       .from(emis)
       .innerJoin(creditCardAccounts, eq(emis.creditId, creditCardAccounts.id))
       .innerJoin(bankAccount, eq(creditCardAccounts.accountId, bankAccount.id))
-      .leftJoin(maxInstallmentSubquery, eq(sql`${emis.id}::text`, maxInstallmentSubquery.emiId))
+      .leftJoin(maxInstallmentSubquery, eq(asText(emis.id), maxInstallmentSubquery.emiId))
       .where(where)
       .orderBy(
         sql`(${maxInstallmentSubquery.maxInstallmentNo} IS NOT NULL AND ${maxInstallmentSubquery.maxInstallmentNo} = ${emis.tenure}) ASC`,
-        asc(emis.name),
+        nameOrder(emis.name),
       )
       .limit(input.perPage)
       .offset((input.page - 1) * input.perPage);
@@ -96,7 +96,7 @@ export const countEmis = instrumentedFunction(
       .from(emis)
       .innerJoin(creditCardAccounts, eq(emis.creditId, creditCardAccounts.id))
       .innerJoin(bankAccount, eq(creditCardAccounts.accountId, bankAccount.id))
-      .leftJoin(maxInstallmentSubquery, eq(sql`${emis.id}::text`, maxInstallmentSubquery.emiId))
+      .leftJoin(maxInstallmentSubquery, eq(asText(emis.id), maxInstallmentSubquery.emiId))
       .where(where);
     return total;
   },
@@ -189,8 +189,7 @@ const selectStatementAttributes = (db: Database, userId: string, statementId: st
     })
     .from(statements)
     .where(and(eq(statements.id, statementId), eq(statements.userId, userId)))
-    .limit(1)
-    .$dynamic();
+    .limit(1);
 
 const requireStatement = <T>(rows: T[]): T => {
   if (rows.length === 0) {
@@ -205,12 +204,6 @@ export const getStatementAttributes = instrumentedFunction(
     requireStatement(await selectStatementAttributes(db, userId, statementId)),
 );
 
-export const lockStatementAttributes = instrumentedFunction(
-  'lockStatementAttributes',
-  async (db: Database, userId: string, statementId: string) =>
-    requireStatement(await selectStatementAttributes(db, userId, statementId).for('update')),
-);
-
 const selectEmiData = (db: Database, userId: string, emiId: string) =>
   db
     .select({
@@ -220,8 +213,7 @@ const selectEmiData = (db: Database, userId: string, emiId: string) =>
     .from(emis)
     .leftJoin(creditCardAccounts, eq(emis.creditId, creditCardAccounts.id))
     .where(and(eq(emis.id, emiId), eq(emis.userId, userId)))
-    .limit(1)
-    .$dynamic();
+    .limit(1);
 
 const requireEmi = <T>(rows: T[]): T => {
   if (rows.length === 0) {
@@ -234,10 +226,4 @@ export const getEmiData = instrumentedFunction(
   'getEmiData',
   async (db: Database, userId: string, emiId: string) =>
     requireEmi(await selectEmiData(db, userId, emiId)),
-);
-
-export const lockEmiData = instrumentedFunction(
-  'lockEmiData',
-  async (db: Database, userId: string, emiId: string) =>
-    requireEmi(await selectEmiData(db, userId, emiId).for('update', { of: emis })),
 );

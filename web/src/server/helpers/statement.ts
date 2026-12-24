@@ -1,6 +1,5 @@
 import {
   and,
-  arrayOverlaps,
   eq,
   sql,
   inArray,
@@ -11,12 +10,25 @@ import {
   desc,
   or,
   type SQL,
+  type SQLWrapper,
   count,
+  countDistinct,
+  isNotNull,
 } from 'drizzle-orm';
-import { unionAll, alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { type z } from 'zod';
 
 import type { StatementAttributes } from '@/db/attributes';
+import {
+  alias,
+  type AnyColumn,
+  emptyList,
+  expandList,
+  expandValues,
+  listOverlaps,
+  localDay,
+  unionAll,
+} from '@/db/dialect';
+import { constant, nameOrder, nothing, orZero, totalOf } from '@/db/expressions';
 import {
   bankAccount,
   friendsProfiles,
@@ -54,15 +66,12 @@ export const getStatementAmountAndSplits = instrumentedFunction(
     const statementResult = await db
       .select({ amount: statements.amount, kind: statements.statementKind })
       .from(statements)
-      .where(and(eq(statements.id, statementId), eq(statements.userId, userId)))
-      .for('update');
+      .where(and(eq(statements.id, statementId), eq(statements.userId, userId)));
     if (statementResult.length === 0) {
       throw new Error('Statement not found');
     }
     const statement = statementResult[0];
-    const query = db
-      .select({ sum: sql<number>`COALESCE(SUM(${splits.amount}), 0)`.mapWith(Number) })
-      .from(splits);
+    const query = db.select({ sum: totalOf(splits.amount) }).from(splits);
     query.where(
       and(
         eq(splits.userId, userId),
@@ -79,11 +88,19 @@ export const getStatementAmountAndSplits = instrumentedFunction(
   },
 );
 
-const splitTotalOfStatement = (userId: string) =>
-  sql<number>`COALESCE((SELECT SUM(split_row.amount) FROM ${splits} split_row WHERE split_row.statement_id = ${statements}.id AND split_row.user_id = ${userId}), 0)`;
+const splitTotalOfStatement = (db: Database, userId: string) => {
+  const splitRow = alias(splits, 'split_row');
+  const total = db
+    .select({ total: totalOf(splitRow.amount) })
+    .from(splitRow)
+    .where(and(eq(splitRow.statementId, statements.id), eq(splitRow.userId, userId)));
+  return sql<number>`${total}`.mapWith(Number);
+};
+
+const EVERY_ROW = Number.MAX_SAFE_INTEGER;
 
 const numberFilterCondition = (
-  value: SQL | SQL.Aliased | AnyPgColumn,
+  value: SQL | SQL.Aliased | AnyColumn,
   { operator, values }: NumberFilter,
 ) => {
   const [first, second] = values;
@@ -115,7 +132,7 @@ export const splitTotalsByStatement = (db: Database, userId: string, statementId
     db
       .select({
         statementId: splits.statementId,
-        total: sql<number>`COALESCE(SUM(${splits.amount}), 0)`.mapWith(Number).as('total'),
+        total: totalOf(splits.amount).as('total'),
       })
       .from(splits)
       .where(
@@ -127,15 +144,11 @@ export const splitTotalsByStatement = (db: Database, userId: string, statementId
       .groupBy(splits.statementId),
   );
 
-const generateStatementUnionDetailedQuery = (
-  db: Database,
-  userId: string,
-  unnestTags?: boolean,
-) => {
+const generateStatementUnionDetailedQuery = (db: Database, userId: string) => {
   const fromAccount = alias(bankAccount, 'from_account');
   const toAccount = alias(bankAccount, 'to_account');
   const splitTotals = splitTotalsByStatement(db, userId);
-  let statementQuery = db
+  const statementQuery = db
     .with(splitTotals)
     .select({
       id: statements.id,
@@ -145,31 +158,23 @@ const generateStatementUnionDetailedQuery = (
       accountName: bankAccount.accountName,
       friendName: friendsProfiles.name,
       userId: statements.userId,
-      splitAmount: sql<number>`COALESCE(${splitTotals.total}, 0)`
-        .mapWith(Number)
-        .as('split_amount'),
+      splitAmount: orZero(splitTotals.total).as('split_amount'),
       accountId: statements.accountId,
       friendId: statements.friendId,
       category: statements.category,
       tags: statements.tags,
       statementKind: statements.statementKind,
       additionalAttributes: statements.additionalAttributes,
-      type: sql<string>`'statement'`.as('type'),
-      fromAccount: sql<string | null>`NULL`.as('from_account'),
-      toAccount: sql<string | null>`NULL`.as('to_account'),
-      fromAccountId: sql<string | null>`NULL::uuid`.as('from_account_id'),
-      toAccountId: sql<string | null>`NULL::uuid`.as('to_account_id'),
-      tag: sql<string | null>`tag`.as('tag'),
+      type: constant<string>('statement').as('type'),
+      fromAccount: nothing().as('from_account'),
+      toAccount: nothing().as('to_account'),
+      fromAccountId: nothing().as('from_account_id'),
+      toAccountId: nothing().as('to_account_id'),
     })
     .from(statements)
     .leftJoin(bankAccount, eq(bankAccount.id, statements.accountId))
     .leftJoin(friendsProfiles, eq(friendsProfiles.id, statements.friendId))
     .leftJoin(splitTotals, eq(splitTotals.statementId, statements.id));
-  if (unnestTags === true) {
-    statementQuery = statementQuery.crossJoin(sql`unnest(${statements.tags}) as tag`);
-  } else {
-    statementQuery = statementQuery.crossJoin(sql`(SELECT NULL::text AS tag)`);
-  }
   return unionAll(
     statementQuery.where(eq(statements.userId, userId)),
     db
@@ -177,23 +182,22 @@ const generateStatementUnionDetailedQuery = (
         id: selfTransferStatements.id,
         createdAt: selfTransferStatements.createdAt,
         amount: selfTransferStatements.amount,
-        taxableAmount: sql<string | null>`NULL::numeric`.as('taxable_amount'),
-        accountName: sql<string | null>`NULL`.as('account_name'),
-        friendName: sql<string | null>`NULL`.as('friend_name'),
+        taxableAmount: nothing().as('taxable_amount'),
+        accountName: nothing().as('account_name'),
+        friendName: nothing().as('friend_name'),
         userId: selfTransferStatements.userId,
         splitAmount: sql<number>`0`.as('split_amount'),
-        accountId: sql<string | null>`NULL::uuid`.as('account_id'),
-        friendId: sql<string | null>`NULL::uuid`.as('friend_id'),
+        accountId: nothing().as('account_id'),
+        friendId: nothing().as('friend_id'),
         category: sql<string>`NULL`.as('category'),
-        tags: sql<string[]>`ARRAY[]::text[]`.as('tags'),
-        statementKind: sql<'self_transfer'>`'self_transfer'`.as('statement_kind'),
+        tags: emptyList.as('tags'),
+        statementKind: constant('self_transfer').as('statement_kind'),
         additionalAttributes: sql<StatementAttributes>`'{}'`.as('additional_attributes'),
-        type: sql<string>`'self_transfer'`.as('type'),
+        type: constant<string>('self_transfer').as('type'),
         fromAccount: fromAccount.accountName,
         toAccount: toAccount.accountName,
         fromAccountId: selfTransferStatements.fromAccountId,
         toAccountId: selfTransferStatements.toAccountId,
-        tag: sql<string | null>`NULL`.as('tag'),
       })
       .from(selfTransferStatements)
       .leftJoin(fromAccount, eq(fromAccount.id, selfTransferStatements.fromAccountId))
@@ -211,7 +215,7 @@ const generateStatementUnionOverviewQuery = (db: Database, userId: string) => {
         userId: statements.userId,
         friendId: statements.friendId,
         statementKind: statements.statementKind,
-        type: sql<string>`'statement'`.as('type'),
+        type: constant<string>('statement').as('type'),
       })
       .from(statements)
       .where(eq(statements.userId, userId)),
@@ -220,9 +224,9 @@ const generateStatementUnionOverviewQuery = (db: Database, userId: string) => {
         id: selfTransferStatements.id,
         createdAt: selfTransferStatements.createdAt,
         userId: selfTransferStatements.userId,
-        friendId: sql<string | null>`NULL::uuid`.as('friend_id'),
-        statementKind: sql<'self_transfer'>`'self_transfer'`.as('statement_kind'),
-        type: sql<string>`'self_transfer'`.as('type'),
+        friendId: nothing().as('friend_id'),
+        statementKind: constant('self_transfer').as('statement_kind'),
+        type: constant<string>('self_transfer').as('type'),
       })
       .from(selfTransferStatements)
       .where(eq(selfTransferStatements.userId, userId)),
@@ -232,7 +236,7 @@ const generateStatementUnionOverviewQuery = (db: Database, userId: string) => {
 const sortableColumns = (union: ReturnType<typeof generateStatementUnionDetailedQuery>) => ({
   date: union.createdAt,
   amount: union.amount,
-  category: union.category,
+  category: nameOrder(union.category),
 });
 
 const getMergedStatementsDetailedRaw = (
@@ -248,7 +252,7 @@ const getMergedStatementsDetailedRaw = (
   split: NumberFilter | null = null,
   lineScope: LineScope = null,
 ) => {
-  const union = generateStatementUnionDetailedQuery(db, userId, false);
+  const union = generateStatementUnionDetailedQuery(db, userId);
   const conditions: (SQL | undefined)[] = buildQueryConditions(union, userId, start, end);
   if (account.length > 0) {
     const statementIdsWithSplits = db
@@ -269,7 +273,7 @@ const getMergedStatementsDetailedRaw = (
     conditions.push(inArray(union.category, category));
   }
   if (tags.length > 0) {
-    conditions.push(arrayOverlaps(union.tags, tags));
+    conditions.push(listOverlaps(union.tags, tags));
   }
   if (statementKind.length > 0) {
     conditions.push(inArray(union.statementKind, statementKind));
@@ -281,7 +285,11 @@ const getMergedStatementsDetailedRaw = (
   const columns = sortableColumns(union);
   const ordering =
     sort.length > 0
-      ? sort.map((entry) => (entry.desc ? desc(columns[entry.id]) : asc(columns[entry.id])))
+      ? sort.map((entry) =>
+          entry.desc
+            ? sql`${desc(columns[entry.id])} NULLS FIRST`
+            : sql`${asc(columns[entry.id])} NULLS LAST`,
+        )
       : [desc(union.createdAt)];
   return db
     .select()
@@ -408,11 +416,11 @@ const buildCountConditions = (
     statementConditions.push(inArray(statements.category, input.category));
   }
   if (input.tags.length > 0) {
-    statementConditions.push(arrayOverlaps(statements.tags, input.tags));
+    statementConditions.push(listOverlaps(statements.tags, input.tags));
   }
   const split = parseNumberFilter(input.split);
   if (split !== null) {
-    statementConditions.push(numberFilterCondition(splitTotalOfStatement(userId), split));
+    statementConditions.push(numberFilterCondition(splitTotalOfStatement(db, userId), split));
     if (!matchesNumberFilter(split, 0)) {
       selfTransferStatementConditions.push(sql`1 = 0`);
     }
@@ -450,9 +458,6 @@ export const getRowsCount = instrumentedFunction(
     };
   },
 );
-
-const localDay = (column: AnyPgColumn, timezone: string) =>
-  sql<string>`to_char((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timezone}, 'YYYY-MM-DD')`;
 
 export const getStatementTimeline = instrumentedFunction(
   'getStatementTimeline',
@@ -557,12 +562,16 @@ const getFriendSplitsLimited = instrumentedFunction(
       .orderBy(ascending ? asc(union.createdAt) : desc(union.createdAt), asc(union.id));
     const selectedStatements = db
       .$with('selected_statements')
-      .as(ascending ? ordered.limit((page - 1) * perPage) : ordered.offset(page * perPage));
+      .as(
+        ascending
+          ? ordered.limit((page - 1) * perPage)
+          : ordered.limit(EVERY_ROW).offset(page * perPage),
+      );
     return db
       .with(selectedStatements)
       .select({
         friendId: splits.friendId,
-        total: sql<number>`COALESCE(SUM(${splits.amount}), 0)`.mapWith(Number).as('total'),
+        total: totalOf(splits.amount).as('total'),
       })
       .from(splits)
       .where(
@@ -602,7 +611,7 @@ const getStartingBalancesPaginated = instrumentedFunction(
     );
     const priorRows = ascending
       ? rawQuery.limit((input.page - 1) * input.perPage)
-      : rawQuery.offset(input.page * input.perPage);
+      : rawQuery.limit(EVERY_ROW).offset(input.page * input.perPage);
     const selectedRows = db.$with('selected_rows').as(priorRows);
     const aggregatedStatementsSummary = await db
       .with(selectedRows)
@@ -612,13 +621,13 @@ const getStartingBalancesPaginated = instrumentedFunction(
         accountId: selectedRows.accountId,
         friendId: selectedRows.friendId,
         statementKind: selectedRows.statementKind,
-        totalAmount: sql<number>`COALESCE(SUM(${selectedRows.amount}), 0)`.mapWith(Number),
+        totalAmount: totalOf(selectedRows.amount),
       })
       .from(selectedRows)
       .groupBy(
         selectedRows.statementKind,
-        selectedRows.fromAccountId,
-        selectedRows.toAccountId,
+        sql`${selectedRows.fromAccountId}`,
+        sql`${selectedRows.toAccountId}`,
         selectedRows.accountId,
         selectedRows.friendId,
       );
@@ -707,7 +716,7 @@ export const mergeRawStatementsWithSummary = instrumentedFunction(
     if ('friend' in summary) {
       splitTotal = await db
         .select({
-          total: sql<number>`COALESCE(SUM(${splits.amount}), 0)`.mapWith(Number),
+          total: totalOf(splits.amount),
           statementId: splits.statementId,
         })
         .from(splits)
@@ -755,7 +764,13 @@ const FACET_LEVEL: Record<FacetName, number> = {
   tags: 2,
 };
 
-const generateStatementFacetRows = (db: Database, userId: string, input: FacetInput) => {
+const generateStatementFacetRows = (
+  db: Database,
+  userId: string,
+  input: FacetInput,
+  lineScope: LineScope,
+) => {
+  const split = parseNumberFilter(input.split);
   const union = unionAll(
     db
       .select({
@@ -763,12 +778,12 @@ const generateStatementFacetRows = (db: Database, userId: string, input: FacetIn
         createdAt: statements.createdAt,
         accountId: statements.accountId,
         friendId: statements.friendId,
-        fromAccountId: sql<string | null>`NULL::uuid`.as('from_account_id'),
-        toAccountId: sql<string | null>`NULL::uuid`.as('to_account_id'),
+        fromAccountId: nothing().as('from_account_id'),
+        toAccountId: nothing().as('to_account_id'),
         category: sql<string | null>`${statements.category}`.as('category'),
         tags: statements.tags,
-        statementKind: sql<string>`${statements.statementKind}::text`.as('statement_kind'),
-        splitAmount: splitTotalOfStatement(userId).as('split_amount'),
+        statementKind: sql<string>`${statements.statementKind}`.as('statement_kind'),
+        splitAmount: splitTotalOfStatement(db, userId).as('split_amount'),
         amount: statements.amount,
       })
       .from(statements)
@@ -777,13 +792,13 @@ const generateStatementFacetRows = (db: Database, userId: string, input: FacetIn
       .select({
         id: selfTransferStatements.id,
         createdAt: selfTransferStatements.createdAt,
-        accountId: sql<string | null>`NULL::uuid`.as('account_id'),
-        friendId: sql<string | null>`NULL::uuid`.as('friend_id'),
+        accountId: nothing().as('account_id'),
+        friendId: nothing().as('friend_id'),
         fromAccountId: selfTransferStatements.fromAccountId,
         toAccountId: selfTransferStatements.toAccountId,
-        category: sql<string | null>`NULL`.as('category'),
-        tags: sql<string[]>`ARRAY[]::text[]`.as('tags'),
-        statementKind: sql<string>`'self_transfer'`.as('statement_kind'),
+        category: nothing().as('category'),
+        tags: emptyList.as('tags'),
+        statementKind: constant<string>('self_transfer').as('statement_kind'),
         splitAmount: sql<number>`0`.as('split_amount'),
         amount: selfTransferStatements.amount,
       })
@@ -798,6 +813,8 @@ const generateStatementFacetRows = (db: Database, userId: string, input: FacetIn
         and(
           input.start === undefined ? undefined : gte(union.createdAt, input.start),
           input.end === undefined ? undefined : lt(union.createdAt, input.end),
+          split === null ? undefined : numberFilterCondition(union.splitAmount, split),
+          lineScopeCondition(lineScope, union),
         ),
       ),
   );
@@ -810,7 +827,6 @@ const buildFacetConditions = (
   rows: FacetRows,
   input: FacetInput,
   facet: FacetName,
-  lineScope: LineScope,
 ) => {
   const applies = (other: FacetName) => FACET_LEVEL[other] < FACET_LEVEL[facet];
   const conditions: SQL<unknown>[] = [];
@@ -834,18 +850,10 @@ const buildFacetConditions = (
     conditions.push(inArray(rows.category, input.category));
   }
   if (applies('tags') && input.tags.length > 0) {
-    conditions.push(arrayOverlaps(rows.tags, input.tags));
+    conditions.push(listOverlaps(rows.tags, input.tags));
   }
   if (applies('statementKind') && input.statementKind.length > 0) {
     conditions.push(inArray(rows.statementKind, input.statementKind));
-  }
-  const split = parseNumberFilter(input.split);
-  if (split !== null) {
-    conditions.push(numberFilterCondition(rows.splitAmount, split));
-  }
-  const lineCondition = lineScopeCondition(lineScope, rows);
-  if (lineCondition !== undefined) {
-    conditions.push(lineCondition);
   }
   return and(...conditions);
 };
@@ -857,38 +865,34 @@ export const getStatementFacetCounts = instrumentedFunction(
     userId: string,
     input: FacetInput,
   ): Promise<Record<FacetName, FacetCount[]>> => {
-    const rows = generateStatementFacetRows(db, userId, input);
     const lineScope = await resolveLineScope(db, userId, input.line);
-    const facetQuery = (
-      facet: FacetName,
-      value: SQL,
-      from: SQL,
-      { unnested, extra }: { unnested: boolean; extra?: SQL },
-    ) =>
-      db
+    const rows = generateStatementFacetRows(db, userId, input, lineScope);
+    const facetQuery = (facet: FacetName, value: SQLWrapper, from?: SQL, extra?: SQL) => {
+      const query = db
         .select({
-          facet: sql<FacetName>`${facet}`.as('facet'),
-          value: sql<string | null>`${value}::text`.as('value'),
-          count: (unnested
-            ? sql<number>`count(distinct ${rows.id})::int`
-            : sql<number>`count(*)::int`
-          ).as('count'),
+          facet: constant(facet).as('facet'),
+          value: sql<string | null>`${value}`.as('value'),
+          count: countDistinct(rows.id).as('count'),
         })
-        .from(sql`${from}`)
-        .where(and(buildFacetConditions(db, rows, input, facet, lineScope), extra))
-        .groupBy(value);
+        .from(rows)
+        .$dynamic();
+      if (from !== undefined) {
+        query.crossJoin(from);
+      }
+      return query
+        .where(and(buildFacetConditions(db, rows, input, facet), extra))
+        .groupBy(sql`${value}`);
+    };
+    const tag = expandList(rows.tags, 'tag');
+    const reference = expandValues(
+      [rows.accountId, rows.fromAccountId, rows.toAccountId, rows.friendId],
+      'account_ref',
+    );
     const facets = unionAll(
-      facetQuery('statementKind', sql`${rows.statementKind}`, sql`${rows}`, { unnested: false }),
-      facetQuery('category', sql`${rows.category}`, sql`${rows}`, { unnested: false }),
-      facetQuery('tags', sql`tag`, sql`${rows} cross join unnest(${rows.tags}) as tag`, {
-        unnested: true,
-      }),
-      facetQuery(
-        'account',
-        sql`account_ref`,
-        sql`${rows} cross join unnest(ARRAY[${rows.accountId}, ${rows.fromAccountId}, ${rows.toAccountId}, ${rows.friendId}]) as account_ref`,
-        { unnested: true, extra: sql`account_ref is not null` },
-      ),
+      facetQuery('statementKind', rows.statementKind),
+      facetQuery('category', rows.category),
+      facetQuery('tags', tag.value, tag.from),
+      facetQuery('account', reference.value, reference.from, isNotNull(reference.value)),
     ).as('facets');
     const counted = await db.with(rows).select().from(facets);
     const result: Record<FacetName, FacetCount[]> = {
@@ -909,7 +913,7 @@ export const getStatementFacetCounts = instrumentedFunction(
 export const asOptionalId = (value: string | null | undefined) =>
   value === undefined || value === null || value === '' ? null : value;
 
-export const insertLinkedStatement = async (
+export const prepareLinkedStatement = async (
   db: Database,
   userId: string,
   input: z.infer<typeof createStatementSchema>,
@@ -921,9 +925,5 @@ export const insertLinkedStatement = async (
     accountIds: [accountId],
     friendIds: [friendId],
   });
-  const [created] = await db
-    .insert(statements)
-    .values({ userId, ...input, accountId, friendId, additionalAttributes: link })
-    .returning({ id: statements.id });
-  return created;
+  return { userId, ...input, accountId, friendId, additionalAttributes: link };
 };

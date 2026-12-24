@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 
+import { atomic } from '@/db/atomic';
 import { smsNotifications, statements } from '@/db/schema';
 import { withZonedDatePart } from '@/lib/date-part';
 import { type Database } from '@/lib/db';
@@ -97,8 +98,8 @@ export const bulkInsertFromNotifications = instrumentedFunction(
       friendIds: rows.map((row) => row.friendId),
     });
 
-    return db.transaction(async (tx) => {
-      const pending = await tx
+    return atomic(db, userId, async (queue) => {
+      const pending = await db
         .select({ id: smsNotifications.id, createdAt: smsNotifications.createdAt })
         .from(smsNotifications)
         .where(
@@ -107,8 +108,7 @@ export const bulkInsertFromNotifications = instrumentedFunction(
             eq(smsNotifications.status, 'pending'),
             inArray(smsNotifications.id, ids),
           ),
-        )
-        .for('update');
+        );
 
       const timestampById = new Map(pending.map((row) => [row.id, row.createdAt]));
       const importable = rows.filter((row) => timestampById.has(row.id));
@@ -131,37 +131,35 @@ export const bulkInsertFromNotifications = instrumentedFunction(
         };
       });
 
-      await tx.insert(statements).values(
-        linked.map(({ statementId, row, createdAt }) => ({
-          id: statementId,
-          userId,
-          amount: row.amount.toString(),
-          category: row.category.trim(),
-          tags: row.tags,
-          statementKind: row.statementKind,
-          accountId: row.accountId === '' ? null : row.accountId,
-          friendId: row.friendId === '' ? null : row.friendId,
-          createdAt,
-        })),
-      );
+      for (const { statementId, notificationId, row, createdAt } of linked) {
+        queue(
+          db.insert(statements).values({
+            id: statementId,
+            userId,
+            amount: row.amount.toString(),
+            category: row.category.trim(),
+            tags: row.tags,
+            statementKind: row.statementKind,
+            accountId: row.accountId === '' ? null : row.accountId,
+            friendId: row.friendId === '' ? null : row.friendId,
+            createdAt,
+          }),
+        );
+        queue(
+          db
+            .update(smsNotifications)
+            .set({ status: 'inserted', additionalAttributes: { statementId } })
+            .where(
+              and(
+                eq(smsNotifications.id, notificationId),
+                eq(smsNotifications.userId, userId),
+                eq(smsNotifications.status, 'pending'),
+              ),
+            ),
+        );
+      }
 
-      const pairs = sql.join(
-        linked.map(
-          ({ notificationId, statementId }) => sql`(${notificationId}::uuid, ${statementId}::text)`,
-        ),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        UPDATE ${smsNotifications} AS target
-        SET status = 'inserted',
-            additional_attributes = jsonb_build_object('statementId', source.statement_id)
-        FROM (VALUES ${pairs}) AS source(notification_id, statement_id)
-        WHERE target.id = source.notification_id
-          AND target.user_id = ${userId}
-          AND target.status = 'pending'
-      `);
-
-      return { imported: linked.length, stale: rows.length - linked.length };
+      return () => ({ imported: linked.length, stale: rows.length - linked.length });
     });
   },
 );

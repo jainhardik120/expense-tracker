@@ -1,1 +1,0 @@
-ALTER TABLE "budget_lines" ADD COLUMN "discretionary" boolean DEFAULT true NOT NULL;

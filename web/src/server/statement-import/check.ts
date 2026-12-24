@@ -1,5 +1,6 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 
+import { runTogether } from '@/db/dialect';
 import { statementImports } from '@/db/schema';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
@@ -46,18 +47,12 @@ export const refreshAccountChecks = instrumentedFunction(
         },
       ];
     });
-    if (checks.length > 0) {
-      const values = sql.join(
-        checks.map(({ id, check }) => sql`(${id}::uuid, ${JSON.stringify(check)}::jsonb)`),
-        sql`, `,
-      );
-      await db.execute(sql`
-        UPDATE ${statementImports}
-        SET "check" = updates.payload
-        FROM (VALUES ${values}) AS updates(id, payload)
-        WHERE ${statementImports.id} = updates.id
-      `);
-    }
+    await runTogether(
+      db,
+      checks.map(({ id, check }) =>
+        db.update(statementImports).set({ check }).where(eq(statementImports.id, id)),
+      ),
+    );
     return checks.length;
   },
 );
