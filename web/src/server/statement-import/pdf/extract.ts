@@ -1,5 +1,3 @@
-import { getDocumentProxy } from 'unpdf';
-
 export type PdfLine = { page: number; y: number; text: string; cells: PdfCell[] };
 export type PdfCell = { x: number; text: string };
 
@@ -67,6 +65,7 @@ const passwordFailure = (error: unknown) => {
 };
 
 export const extractPdfLines = async (data: Uint8Array, password?: string): Promise<PdfLine[]> => {
+  const { getDocumentProxy } = await import('unpdf');
   let document;
   try {
     document = await getDocumentProxy(new Uint8Array(data), { password });

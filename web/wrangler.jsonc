@@ -4,8 +4,19 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "minify": true,
+  "keep_names": false,
+  "find_additional_modules": true,
+  "base_dir": ".open-next",
+  "rules": [
+    { "type": "ESModule", "globs": ["server/entry.js"], "fallthrough": false },
+    { "type": "CompiledWasm", "globs": ["server/*.wasm"], "fallthrough": false },
+  ],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
-  "observability": { "enabled": true },
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "placement": { "region": "aws:ap-southeast-1" },
+  "workers_dev": false,
+  "preview_urls": false,
   "d1_databases": [
     {
       "binding": "DB",
@@ -14,4 +25,17 @@
       "migrations_dir": "drizzle",
     },
   ],
+  "env": {
+    "preview": {
+      "workers_dev": true,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "expense-tracker-preview",
+          "database_id": "ffa1a4a4-9776-4b73-869d-91e581a2ce5c",
+          "migrations_dir": "drizzle",
+        },
+      ],
+    },
+  },
 }

@@ -10,19 +10,20 @@ import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { auth } from '@/lib/auth';
 import { isAiAssistantEnabled } from '@/lib/features';
+import { REQUESTED_PATH_HEADER, signInPath } from '@/lib/requested-path';
 import { SIDEBAR_COOKIE_NAME } from '@/lib/sidebar';
 
 import AdminSession from './_components/admin-session';
 import FloatingChatbot from './_components/lazy-floating-chatbot';
+import SessionRefresher from './_components/session-refresher';
 import UserButton from './_components/user-button';
 
 export default async function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
   const cookieStore = await cookies();
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const requestHeaders = await headers();
+  const session = await auth.api.getSession({ headers: requestHeaders });
   if (session === null) {
-    return redirect('/403');
+    return redirect(signInPath(requestHeaders.get(REQUESTED_PATH_HEADER)));
   }
   const defaultOpen = cookieStore.get(SIDEBAR_COOKIE_NAME)?.value === 'true';
 
@@ -47,6 +48,7 @@ export default async function Layout({ children }: Readonly<{ children: React.Re
           {isAiAssistantEnabled() ? <FloatingChatbot /> : null}
         </SidebarInset>
       </SidebarProvider>
+      <SessionRefresher />
       <TimeZoneSetter />
     </CookiesProvider>
   );

@@ -14,6 +14,9 @@ import {
 import { useZonedFormat } from '@/hooks/use-zoned-format';
 import { DATE_FORMAT } from '@/lib/format';
 import { errorMessage } from '@/lib/utils';
+import { api } from '@/server/react';
+
+import { buildReportPdf } from './build-report';
 
 export type Boundary = { id: string; boundaryDate: Date };
 
@@ -29,18 +32,12 @@ export const useBoundaryOptions = (boundaries: Boundary[]): BoundaryOption[] => 
 
 export const useReportDownload = (successMessage?: string) => {
   const [pending, setPending] = useState(false);
+  const utils = api.useUtils();
   const download = async (fromBoundaryId: string, toBoundaryId: string) => {
     setPending(true);
     try {
-      const response = await fetch('/api/reports/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromBoundaryId, toBoundaryId }),
-      });
-      if (!response.ok) {
-        throw new Error(await response.text());
-      }
-      const url = URL.createObjectURL(await response.blob());
+      const source = await utils.reports.getReport.fetch({ fromBoundaryId, toBoundaryId });
+      const url = URL.createObjectURL(await buildReportPdf(source));
       const link = document.createElement('a');
       link.href = url;
       link.download = 'money-report.pdf';

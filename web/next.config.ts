@@ -1,10 +1,10 @@
+import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare';
+
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  output: 'standalone',
   allowedDevOrigins: ['local-dev.hardikja.in', 'local-dev-mac.hardikja.in'],
   transpilePackages: ['@helix-hq/pdf-report'],
-  serverExternalPackages: ['@react-pdf/renderer', '@json-render/react-pdf'],
   redirects: () => [
     { source: '/sms-notifications/:path*', destination: '/inbox/sms/:path*', permanent: false },
     { source: '/balance-checks', destination: '/inbox/balances', permanent: false },
@@ -23,5 +23,9 @@ const nextConfig: NextConfig = {
     preloadEntriesOnStart: false,
   },
 };
+
+if (process.env.NODE_ENV === 'development') {
+  void initOpenNextCloudflareForDev();
+}
 
 export default nextConfig;

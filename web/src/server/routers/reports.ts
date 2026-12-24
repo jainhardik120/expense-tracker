@@ -6,6 +6,7 @@ import { reportBoundaries, reportTemplates } from '@/db/schema';
 import { startOfDayLocal, getTimezone } from '@/lib/date';
 import { type Database } from '@/lib/db';
 import { getRawDataForCustomAggregation, processAggregatedData } from '@/server/helpers/summary';
+import { loadUserReport } from '@/server/reports/prepare';
 import { buildReportInput } from '@/server/reports/report-input';
 import { getStoredReportTemplate } from '@/server/reports/stored-template';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
@@ -90,18 +91,17 @@ export const reportsRouter = createTRPCRouter({
       });
     }),
 
-  renderReport: protectedProcedure
+  getReport: protectedProcedure
     .input(z.object({ fromBoundaryId: z.string(), toBoundaryId: z.string() }))
-    .query(async ({ ctx, input }) => {
-      const { prepareUserReport } = await import('@/server/reports/prepare');
-      return prepareUserReport({
+    .query(({ ctx, input }) =>
+      loadUserReport({
         db: ctx.db,
         userId: ctx.user.id,
         userName: ctx.user.name,
         fromBoundaryId: input.fromBoundaryId,
         toBoundaryId: input.toBoundaryId,
-      });
-    }),
+      }),
+    ),
 
   getTemplate: protectedProcedure.query(({ ctx }) => getStoredReportTemplate(ctx.db, ctx.user.id)),
 

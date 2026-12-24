@@ -18,7 +18,6 @@ import { parseStatementLines } from './pdf/parse';
 import { roundMoney } from './pdf/values';
 import { openPassword, sealPassword } from './secrets';
 import { readSheetData } from './sheet/decrypt';
-import { parseSheetRows, readSheetRows } from './sheet/parse';
 import { type ParsedStatement, type StatementKind } from './types';
 
 const ROUNDING_SLACK = 1;
@@ -209,6 +208,7 @@ export const ingestStatementFile = instrumentedFunction(
         },
       );
       usedPassword = sheet.password;
+      const { parseSheetRows, readSheetRows } = await import('./sheet/parse');
       parsed = finalizeStatement(parseSheetRows(readSheetRows(sheet.data)));
     }
     if (parsed.periodStart === null || parsed.periodEnd === null) {

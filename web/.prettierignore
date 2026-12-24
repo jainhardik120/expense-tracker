@@ -19,3 +19,5 @@ pnpm-lock.yaml
 yarn.lock
 
 tailwind.config.ts
+.open-next/
+.wrangler/

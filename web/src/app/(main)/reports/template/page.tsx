@@ -27,7 +27,7 @@ export default async function ReportTemplatePage() {
   const recent = boundaries.slice(-PREVIEW_PERIOD_COUNT);
   const initialFrom = recent[0].id;
   const initialTo = recent[recent.length - 1].id;
-  const initialInput = await api.reports.getReportInput({
+  const { input: initialInput, branding } = await api.reports.getReport({
     fromBoundaryId: initialFrom,
     toBoundaryId: initialTo,
   });
@@ -42,6 +42,7 @@ export default async function ReportTemplatePage() {
         id: boundary.id,
         label: zonedFormat(boundary.boundaryDate, DATE_FORMAT.date, timezone),
       }))}
+      branding={branding}
       initialFrom={initialFrom}
       initialInput={initialInput}
       initialTo={initialTo}

@@ -8,10 +8,9 @@ import { admin, twoFactor, jwt } from 'better-auth/plugins';
 
 import * as schema from '@/db/auth-schema';
 import { authProvider } from '@/db/dialect';
-import ResetPasswordEmail from '@/emails/reset-password';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
-import { sendSESEmail } from '@/lib/send-email';
+import { sendAccountEmail } from '@/lib/send-email';
 
 import { getBaseUrl } from './get-base-url';
 import { recoverRotatedRefreshToken } from './oauth-refresh-recovery';
@@ -66,11 +65,7 @@ export const auth = betterAuth({
     twoFactor({
       otpOptions: {
         sendOTP: async ({ user, otp }) => {
-          await sendSESEmail(
-            [user.email],
-            'Enter OTP',
-            ResetPasswordEmail({ userFirstname: user.name, resetPasswordLink: otp }),
-          );
+          await sendAccountEmail(user.email, 'Enter OTP', user.name, otp);
         },
       },
     }),
@@ -94,22 +89,14 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
-      await sendSESEmail(
-        [user.email],
-        'Verify your email',
-        ResetPasswordEmail({ userFirstname: user.name, resetPasswordLink: url }),
-      );
+      await sendAccountEmail(user.email, 'Verify your email', user.name, url);
     },
   },
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
     sendResetPassword: async ({ user, url }) => {
-      await sendSESEmail(
-        [user.email],
-        'Reset your password',
-        ResetPasswordEmail({ userFirstname: user.name, resetPasswordLink: url }),
-      );
+      await sendAccountEmail(user.email, 'Reset your password', user.name, url);
     },
   },
   trustedOrigins: [

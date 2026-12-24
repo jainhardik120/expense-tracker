@@ -16,26 +16,15 @@ type UserReportRequest = {
 export const loadUserReport = instrumentedFunction(
   'loadUserReport',
   async ({ db, userId, userName, fromBoundaryId, toBoundaryId }: UserReportRequest) => {
-    const { resolveReportTemplate } = await import('@helix-hq/pdf-report');
-    const [{ isDefault: _isDefault, ...stored }, timezone] = await Promise.all([
+    const [{ isDefault: _isDefault, ...template }, timezone] = await Promise.all([
       getStoredReportTemplate(db, userId),
       getTimezone(),
     ]);
     const input = await buildReportInput({ db, userId, fromBoundaryId, toBoundaryId, timezone });
     return {
-      template: resolveReportTemplate(stored),
+      template,
       input,
       branding: reportBranding(userName, timezone),
     };
-  },
-);
-
-export const prepareUserReport = instrumentedFunction(
-  'prepareUserReport',
-  async (request: UserReportRequest) => {
-    const { prepareReport } = await import('@helix-hq/pdf-report');
-    const { template, input, branding } = await loadUserReport(request);
-    const { spec, data } = await prepareReport(template, { input, branding });
-    return { spec, data };
   },
 );

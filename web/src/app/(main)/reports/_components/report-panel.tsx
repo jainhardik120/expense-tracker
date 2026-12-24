@@ -1,5 +1,6 @@
 'use client';
 
+import { useQuery } from '@tanstack/react-query';
 import { Download, RefreshCw } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -8,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/server/react';
 import { MS_PER_MINUTE } from '@/types';
 
+import { buildReport } from './build-report';
 import {
   type Boundary,
   BoundarySelect,
@@ -16,8 +18,6 @@ import {
 } from './report-controls';
 import { useSpanQueryState } from './report-span';
 import { ReportView } from './report-view';
-
-import type { Spec } from '@json-render/core';
 
 const REPORT_STALE_MINUTES = 5;
 const REPORT_STALE_TIME_MS = REPORT_STALE_MINUTES * MS_PER_MINUTE;
@@ -35,10 +35,20 @@ export const ReportPanel = ({ boundaries }: { boundaries: Boundary[] }) => {
   const toIndex = boundaries.findIndex((boundary) => boundary.id === span.to);
   const valid = fromIndex !== -1 && toIndex !== -1 && toIndex > fromIndex;
 
-  const report = api.reports.renderReport.useQuery(
-    { fromBoundaryId: span.from, toBoundaryId: span.to },
-    { enabled: valid, staleTime: REPORT_STALE_TIME_MS, refetchOnWindowFocus: false },
-  );
+  const utils = api.useUtils();
+  const report = useQuery({
+    queryKey: ['built-report', span.from, span.to],
+    queryFn: async () =>
+      buildReport(
+        await utils.reports.getReport.fetch({
+          fromBoundaryId: span.from,
+          toBoundaryId: span.to,
+        }),
+      ),
+    enabled: valid,
+    staleTime: REPORT_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+  });
 
   const options = useBoundaryOptions(boundaries);
 
@@ -69,7 +79,7 @@ export const ReportPanel = ({ boundaries }: { boundaries: Boundary[] }) => {
         </Card>
       );
     }
-    return <ReportView data={report.data.data} spec={report.data.spec as Spec} />;
+    return <ReportView data={report.data.data} spec={report.data.spec} />;
   })();
 
   return (

@@ -12,6 +12,7 @@ import {
 import { z } from 'zod';
 
 import { statementKindEnum } from '@/db/schema';
+import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { isAiAssistantEnabled } from '@/lib/features';
 import { setCookieHeader } from '@/lib/set-cookie-header';
@@ -242,6 +243,9 @@ export const POST = async (req: Request) => {
   }
 
   const heads = await headers();
+  if ((await auth.api.getSession({ headers: heads })) === null) {
+    return new Response('Unauthorized', { status: 401 });
+  }
   const responseHeaders = new Headers();
   const caller = createCaller({
     headers: heads,

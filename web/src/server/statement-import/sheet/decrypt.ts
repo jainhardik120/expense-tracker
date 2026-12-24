@@ -1,8 +1,7 @@
-import officeCrypto from 'officecrypto-tool';
-
 import { StatementPasswordError } from '../pdf/extract';
 
 export const readSheetData = async (data: Uint8Array, passwords: Array<string | undefined>) => {
+  const { default: officeCrypto } = await import('officecrypto-tool');
   const buffer = Buffer.from(data);
   if (!officeCrypto.isEncrypted(buffer)) {
     return { data, password: undefined };

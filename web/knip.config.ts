@@ -8,6 +8,7 @@ const config: KnipConfig = {
     'src/db/auth-schema.ts',
     'src/emails/*.tsx',
     'scripts/*.ts',
+    'open-next.config.ts',
   ],
   project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.ts', '*.{ts,mjs,cjs}'],
   ignoreDependencies: ['@helix-hq/design-system'],

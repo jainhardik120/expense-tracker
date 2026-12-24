@@ -20,7 +20,7 @@ import { errorMessage } from '@/lib/utils';
 import { api } from '@/server/react';
 import type { ReportInput } from '@/server/reports/report-input';
 
-import type { ReportTemplate } from '@helix-hq/pdf-report';
+import type { ReportBranding, ReportTemplate } from '@helix-hq/pdf-report';
 
 import { useSpanQueryState } from '../../_components/report-span';
 
@@ -61,6 +61,7 @@ export const TemplateEditor = ({
   isDefault,
   boundaries,
   initialInput,
+  branding,
   initialFrom,
   initialTo,
 }: {
@@ -68,6 +69,7 @@ export const TemplateEditor = ({
   isDefault: boolean;
   boundaries: { id: string; label: string }[];
   initialInput: ReportInput;
+  branding: ReportBranding;
   initialFrom: string;
   initialTo: string;
 }) => {
@@ -239,10 +241,10 @@ export const TemplateEditor = ({
             </div>
             <div className="min-h-0 flex-1">
               <Preview
-                endpoint="/api/pdf-report"
+                branding={branding}
                 input={previewInput.data}
                 parseError={error}
-                renderMode="server"
+                renderMode="client"
               />
             </div>
           </div>

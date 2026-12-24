@@ -31,7 +31,7 @@ import { StatementPasswordError } from '@/server/statement-import/pdf/extract';
 import { UnsupportedStatementError } from '@/server/statement-import/pdf/parse';
 import { getImportReview } from '@/server/statement-import/review';
 import { sealPassword } from '@/server/statement-import/secrets';
-import { SheetLayoutError } from '@/server/statement-import/sheet/parse';
+import { SheetLayoutError } from '@/server/statement-import/sheet/errors';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 
 const KIB = 1024;

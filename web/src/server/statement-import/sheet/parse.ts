@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
 
+import { SheetLayoutError } from './errors';
+
 import { roundMoney } from '../pdf/values';
 import { type IssuerStatement, type ParsedTransaction } from '../types';
 
@@ -37,12 +39,6 @@ const HEADERS = {
   amount: /^(?:amount|transaction\s*amount|txn\s*amount)/i,
   balance: /balance|^bal\b/i,
 };
-
-export class SheetLayoutError extends Error {
-  constructor() {
-    super('Could not find a date, description and amount header in this spreadsheet');
-  }
-}
 
 const dateCodeOf = (serial: number) => {
   const formatter = XLSX.SSF as { parse_date_code: (value: number) => unknown };

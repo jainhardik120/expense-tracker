@@ -28,6 +28,8 @@ const eslintConfig = [
       'public/**',
       'drizzle/**',
       'reports/**',
+      '.open-next/**',
+      '.wrangler/**',
       'next-env.d.ts',
       'src/db/auth-schema.ts',
     ],

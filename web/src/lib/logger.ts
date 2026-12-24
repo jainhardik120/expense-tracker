@@ -1,27 +1,30 @@
-import * as winston from 'winston';
-
 import { env } from '@/lib/env';
 
-const logger = winston.createLogger({
-  level: env.LOG_LEVEL ?? (env.NODE_ENV === 'development' ? 'debug' : 'info'),
-  format: winston.format.combine(
-    winston.format.timestamp(),
-    winston.format.errors({ stack: true }),
-    winston.format.json(),
-  ),
-  defaultMeta: { service: 'user-service' },
-  transports: [
-    new winston.transports.Console({
-      format: winston.format.combine(
-        winston.format.colorize(),
-        winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-        winston.format.printf(({ timestamp, level, message, service, ...meta }) => {
-          const metaStr = Object.keys(meta).length > 0 ? `\n${JSON.stringify(meta, null, 2)}` : '';
-          return `${String(timestamp)} [${String(service)}] ${String(level)}: ${String(message)}${metaStr}`;
-        }),
-      ),
-    }),
-  ],
-});
+const LEVELS = ['error', 'warn', 'info', 'debug'] as const;
+
+type Level = (typeof LEVELS)[number];
+
+const threshold = LEVELS.indexOf(
+  env.LOG_LEVEL ?? (env.NODE_ENV === 'development' ? 'debug' : 'info'),
+);
+
+const isEnabled = (level: Level) => LEVELS.indexOf(level) <= threshold;
+
+const write =
+  (level: Level) =>
+  (message: string, details: Record<string, unknown> = {}) => {
+    if (isEnabled(level)) {
+      // eslint-disable-next-line no-console
+      console[level]({ level, message, ...details });
+    }
+  };
+
+const logger = {
+  error: write('error'),
+  warn: write('warn'),
+  info: write('info'),
+  debug: write('debug'),
+  isDebugEnabled: () => isEnabled('debug'),
+};
 
 export default logger;
