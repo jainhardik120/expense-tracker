@@ -94,7 +94,7 @@ The screenshots use a demo account filled with realistic sample data.
 ### Backend
 - **[tRPC](https://trpc.io/)** - End-to-end typesafe APIs
 - **[Drizzle ORM](https://orm.drizzle.team/)** - TypeScript ORM
-- **[PostgreSQL](https://www.postgresql.org/)** - Relational database
+- **[Cloudflare D1](https://developers.cloudflare.com/d1/)** - SQLite database
 - **[better-auth](https://www.better-auth.com/)** - Authentication solution
 
 ### State Management & Forms
@@ -107,15 +107,14 @@ The screenshots use a demo account filled with realistic sample data.
 - **[ESLint](https://eslint.org/)** - Code linting with security plugins
 - **[Prettier](https://prettier.io/)** - Code formatting
 - **[TypeScript](https://www.typescriptlang.org/)** - Static type checking
-- **[Docker](https://www.docker.com/)** - Containerization
+- **[Cloudflare Workers](https://workers.cloudflare.com/)** - Hosting, through OpenNext
 
 ## 📋 Prerequisites
 
 Before you begin, ensure you have the following installed:
 
-- **Node.js** 20.x or higher
-- **pnpm** 8.x or higher (recommended) or npm/yarn
-- **PostgreSQL** 14.x or higher
+- **Node.js** 24.x or higher
+- **pnpm** 11.x
 - **Git**
 
 ## 🛠️ Installation
@@ -124,44 +123,25 @@ Before you begin, ensure you have the following installed:
 
 ```bash
 git clone https://github.com/jainhardik120/expense-tracker.git
-cd expense-tracker
+cd expense-tracker/web
 ```
 
 ### 2. Install dependencies
 
 ```bash
 pnpm install
-# or
-npm install
-# or
-yarn install
 ```
 
 ### 3. Set up environment variables
 
-Create a `.env` file in the root directory:
-
-```env
-# Database
-DATABASE_URL="postgresql://user:password@localhost:5432/expense_tracker"
-
-# App URL (optional)
-NEXT_PUBLIC_BASE_URL="http://localhost:3000"
-
-# Skip environment validation during build (optional)
-SKIP_ENV_VALIDATION=false
-```
+Create `web/.env`. `web/src/lib/env.ts` lists every variable and which ones are required.
 
 ### 4. Set up the database
 
-Generate and run database migrations:
+Local development uses a D1 database that Wrangler keeps in `web/.wrangler`:
 
 ```bash
-# Generate migration files
-pnpm db:generate
-
-# Apply migrations to database
-pnpm db:migrate
+pnpm db:migrate:local
 ```
 
 ### 5. Start the development server
@@ -212,16 +192,15 @@ src/
 ```bash
 # Development
 pnpm dev              # Start development server with Turbopack
-pnpm build            # Build for production
-pnpm start            # Start production server
+pnpm preview          # Build the Worker and run it locally
 
 # Database
 pnpm db:generate      # Generate migration files
-pnpm db:migrate       # Run database migrations
+pnpm db:migrate:local # Apply migrations to the local database
+pnpm db:migrate       # Apply migrations to production
 
 # Code Quality
 pnpm lint             # Run ESLint
-pnpm lint:fix         # Fix ESLint errors
 pnpm typecheck        # Run TypeScript type checking
 pnpm format           # Format code with Prettier
 
@@ -230,100 +209,15 @@ pnpm duplicate:check  # Check for code duplication
 pnpm update:check     # Check for dependency updates
 ```
 
-## 🐳 Docker Deployment
-
-### Local development database
-
-The local database stack runs separately from Next.js:
-
-```bash
-# From the repository root, after local credentials have been provisioned
-docker compose -f docker-compose.local.yml up -d --wait
-
-# Run the app using web/.env.local
-cd web
-pnpm dev
-```
-
-PostgreSQL is available at `127.0.0.1:5432`, with database and application
-username `expense_tracker`. pgAdmin is at <http://localhost:5050>, with login
-`admin@expense-tracker.dev`; its registered server connects to `postgres:5432`
-inside Docker. The generated passwords are in `.local-db/app-password` and
-`.local-db/pgadmin-password`. `.local-db/postgres-password` is the separate
-PostgreSQL administrator password. These files are private local configuration
-and must remain ignored by Git.
-
-For the initial setup, provision those three files with separate random
-passwords and `.local-db/servers.json` with the pgAdmin server registration
-before starting Compose. The `.local-db/` directory should have mode `0700`;
-the two container-mounted password files and server registration must be
-readable by the containers. Keep the application password file at mode `0600`.
-Set `DATABASE_URL` in `web/.env.local` to use the local application credentials.
-An existing remote database can be copied using PostgreSQL 18 `pg_dump` and
-`pg_restore`, preserving application schemas, data, sequences, and Drizzle's
-migration history while omitting remote ownership and grants.
-
-The initial switch preserves the previous environment in
-`web/.env.remote.local`. Next.js does not automatically load that backup.
-Restore it to `web/.env.local` and restart Next.js to reconnect to the remote
-database. The clone is independent; local changes do not sync back to remote.
-
-```bash
-# Stop the containers while preserving their database volumes
-docker compose -f docker-compose.local.yml down
-```
-
-The named volumes persist across restarts. `down --volumes` deletes local data.
-The local PostgreSQL image includes Debian's `tzdata-legacy` package so browser
-timezone names such as `Asia/Calcutta` work in dashboard aggregation queries.
-The database works without network access once images are downloaded; features
-that call external services, including email, GitHub sign-in, AI, and market
-data, still require connectivity.
-
-For local SQL tracing, `web/.env.local` exports traces to `http://127.0.0.1:4318`
-using `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
-and `OTEL_TRACES_SAMPLER=always_on`. On the development laptop that address is
-the host observability stack's OTLP relay, which stores the spans in
-VictoriaTraces next to production's. Any OTLP/HTTP receiver on that port works,
-for example a Jaeger container (`jaegertracing/jaeger:2.20.0`, UI on port 16686).
-Expand `drizzle.select` spans to inspect SQL and timings.
-
-Build and run with Docker:
-
-```bash
-# Build the Docker image
-docker build -t expense-tracker .
-
-# Run the container
-docker run -p 3000:3000 \
-  -e DATABASE_URL="your_database_url" \
-  expense-tracker
-```
-
 ## 🌐 Deployment
 
-### Vercel (Recommended)
+The app runs on Cloudflare Workers with a D1 database. A push to `master` that changes `web/` runs `.github/workflows/deploy-web.yml`, which applies pending migrations and deploys.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/jainhardik120/expense-tracker)
+The workflow needs the repository secret `CLOUDFLARE_API_TOKEN` and the variables `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_POSTHOG_KEY` and `NEXT_PUBLIC_POSTHOG_HOST`. The other settings are Worker secrets, set once with `wrangler secret put`.
 
-1. Push your code to GitHub
-2. Import your repository to Vercel
-3. Add environment variables
-4. Deploy!
+To deploy by hand, export the same values and run `pnpm run deploy` in `web/`.
 
-### Other Platforms
-
-The application can be deployed to any platform that supports Node.js and Docker:
-- **Railway**
-- **Render**
-- **Fly.io**
-- **AWS/GCP/Azure**
-
-Ensure you:
-1. Set up a PostgreSQL database
-2. Configure environment variables
-3. Run database migrations
-4. Deploy the application
+To host your own copy, create a database with `wrangler d1 create`, then put its ID, your Worker name and your route in `web/wrangler.jsonc`.
 
 ## 🤖 Android Release Automation
 

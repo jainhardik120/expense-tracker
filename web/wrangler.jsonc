@@ -26,18 +26,4 @@
       "migrations_dir": "drizzle",
     },
   ],
-  "env": {
-    "preview": {
-      "routes": [],
-      "workers_dev": true,
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "expense-tracker-preview",
-          "database_id": "ffa1a4a4-9776-4b73-869d-91e581a2ce5c",
-          "migrations_dir": "drizzle",
-        },
-      ],
-    },
-  },
 }

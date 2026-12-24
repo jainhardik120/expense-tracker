@@ -20,25 +20,11 @@ When the user states a UI rule or preference, add it to this list in the same ch
 - A small feature (a calculator, a check, a settings list such as bank interest) lives in a dialog opened from a button on an existing page's card, not on a new page and not as another card on the page.
 - Keep summary cards (such as "Your numbers") to one line per row: put a secondary figure, such as a 1D change, inline before the main value instead of on a second line, and leave out rows that add clutter.
 
-## Local database copy
+## Database
 
-Local development runs against `expense_tracker` in the `expense-tracker-postgres` container, a copy of production. Production runs in the `expense-tracker-db` container on this machine (see `deploy/README.md`). Check which URL `web/.env` uses before running any script or migration.
+Production is Cloudflare D1 (`expense-tracker`), used by the Worker that serves https://expense-tracker.hardikja.in. `pnpm dev` uses a separate local D1 kept in `web/.wrangler`.
 
-To refresh the copy from production:
-
-```sh
-docker exec expense-tracker-db pg_dump -U expense -d expense_tracker -Fc --no-owner --no-acl --no-statistics \
-  --exclude-table-data=public.oauth_refresh_token --exclude-table-data=public.oauth_access_token \
-  --exclude-table-data=public.session --exclude-table-data=public.verification \
-  | docker exec -i expense-tracker-postgres sh -c 'cat > /tmp/prod.dump'
-docker exec expense-tracker-postgres dropdb -U expense --force expense_tracker
-docker exec expense-tracker-postgres createdb -U expense expense_tracker
-docker exec expense-tracker-postgres pg_restore -U expense -d expense_tracker --no-owner --no-acl /tmp/prod.dump
-docker exec expense-tracker-postgres rm -f /tmp/prod.dump
-```
-
-- Both databases are on this machine, so a refresh takes a few seconds.
-- Leave out only login data (OAuth tokens, sessions, verification), so you sign in again locally afterwards. Keep `market_prices`: `market_instruments` records which price history is cached, so an empty prices table would leave investment charts blank instead of refetching.
-- Dump to a file before dropping the local database, so a failed dump leaves the old copy in place.
-- Restart the dev server after switching `DATABASE_URL`. Next.js reloads `.env` but keeps the pool it already opened.
-- Apply migrations to production with `deploy/migrate.sh`. The production database has no published port, so `pnpm db:migrate` cannot reach it.
+- Write queries with the Drizzle query builder. Use raw `sql` only for small expressions it has no function for.
+- Anything specific to one database belongs in `src/db/dialect`, so another Drizzle database can replace D1 later.
+- D1 has no interactive transactions. Use `atomic()` from `src/db/atomic.ts`: read first, then queue the writes, which commit together.
+- `pnpm db:generate` creates a migration, `pnpm db:migrate:local` applies it locally, and a push to `master` applies it to production before deploying. The previous version keeps running until the deploy finishes, so migrations must also work with it.
