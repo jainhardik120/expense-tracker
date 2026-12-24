@@ -21,6 +21,7 @@ export const env = createEnv({
     INBOUND_EMAIL_DOMAIN: z.string().optional(),
     INBOUND_EMAIL_BUCKET: z.string().optional(),
     INBOUND_EMAIL_TOPIC_ARN: z.string().optional(),
+    ATTACHMENTS_BUCKET: z.string().optional(),
     BETTER_AUTH_SECRET: z.string().min(MIN_AUTH_SECRET_LENGTH),
   },
   client: {
@@ -51,6 +52,7 @@ export const env = createEnv({
     INBOUND_EMAIL_DOMAIN: process.env['INBOUND_EMAIL_DOMAIN'],
     INBOUND_EMAIL_BUCKET: process.env['INBOUND_EMAIL_BUCKET'],
     INBOUND_EMAIL_TOPIC_ARN: process.env['INBOUND_EMAIL_TOPIC_ARN'],
+    ATTACHMENTS_BUCKET: process.env['ATTACHMENTS_BUCKET'],
     BETTER_AUTH_SECRET: process.env['BETTER_AUTH_SECRET'],
   },
   skipValidation:

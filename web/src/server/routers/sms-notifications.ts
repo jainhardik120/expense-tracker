@@ -6,6 +6,7 @@ import { getTimezone } from '@/lib/date';
 import { lockUser } from '@/lib/db';
 import { BULK_IMPORT_KINDS } from '@/lib/sms-bulk-import';
 import { resolveSmsType } from '@/lib/sms-notification-rules';
+import { moveSmsAttachments } from '@/server/helpers/attachments/store';
 import { bulkInsertFromNotifications, getBulkImportRows } from '@/server/helpers/sms-bulk-insert';
 import { getPendingSmsEstimate } from '@/server/helpers/sms-estimate';
 import { getHintSubject, getInsertHintsForOne } from '@/server/helpers/sms-hints';
@@ -136,6 +137,9 @@ export const smsNotificationsRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (input.statementId !== null && input.statementId !== undefined) {
+        await moveSmsAttachments(ctx.db, ctx.user.id, input.id, input.statementId);
+      }
       const result = await ctx.db
         .update(smsNotifications)
         .set({

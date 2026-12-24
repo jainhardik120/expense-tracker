@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
-import { smsNotifications, statements } from '@/db/schema';
+import { attachments, smsNotifications, statements } from '@/db/schema';
 import { withZonedDatePart } from '@/lib/date-part';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
@@ -159,6 +159,13 @@ export const bulkInsertFromNotifications = instrumentedFunction(
         WHERE target.id = source.notification_id
           AND target.user_id = ${userId}
           AND target.status = 'pending'
+      `);
+      await tx.execute(sql`
+        UPDATE ${attachments} AS target
+        SET statement_id = source.statement_id::uuid
+        FROM (VALUES ${pairs}) AS source(notification_id, statement_id)
+        WHERE target.sms_notification_id = source.notification_id
+          AND target.user_id = ${userId}
       `);
 
       return { imported: linked.length, stale: rows.length - linked.length };

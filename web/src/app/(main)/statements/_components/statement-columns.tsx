@@ -1,6 +1,6 @@
 'use client';
 
-import { Link2, SquarePen, SquareSlash, Trash } from 'lucide-react';
+import { Link2, Paperclip, SquarePen, SquareSlash, Trash } from 'lucide-react';
 
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
 import { RowActions, RowActionTrigger } from '@/components/data-table/row-actions';
@@ -37,8 +37,11 @@ import {
   statementKindClassName,
 } from './statement-appearance';
 import { UpdateStatementForm } from './statement-forms';
-import { StatementLinkDialog } from './statement-link-dialog';
-import { StatementSplitsDialog } from './statement-splits';
+import {
+  StatementAttachmentsDialog,
+  StatementLinkDialog,
+  StatementSplitsDialog,
+} from './statement-row-dialogs';
 
 const DeleteButton = ({
   mutation,
@@ -83,6 +86,10 @@ const StatementActions = ({
         statement={statement}
         trigger={<RowActionTrigger icon={Link2} label="Links" />}
         onRefresh={onRefresh}
+      />
+      <StatementAttachmentsDialog
+        statementId={id}
+        trigger={<RowActionTrigger icon={Paperclip} label="Attachments" />}
       />
       <UpdateStatementForm
         accountsData={accountsData}

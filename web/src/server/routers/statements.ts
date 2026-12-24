@@ -35,7 +35,10 @@ import {
   updateStatementTaxableIncomeSchema,
 } from '@/types';
 
+import { attachmentsRouter } from './attachments';
+
 export const statementsRouter = createTRPCRouter({
+  attachments: attachmentsRouter,
   getCategories: protectedProcedure
     .meta({
       openapi: {
