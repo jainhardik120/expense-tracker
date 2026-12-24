@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 
 import { type DatabaseBinding, withPackedParams } from './binding';
+import { createHttpBinding, httpDatabaseFromEnv } from './http-binding';
 
 import type { BatchItem } from 'drizzle-orm/batch';
 
@@ -15,8 +16,11 @@ type QueryLogger = { logQuery: (query: string, params: unknown[]) => void };
 
 const clients = new WeakMap<object, Database>();
 
+const httpDatabase = process.env.NODE_ENV === 'development' ? httpDatabaseFromEnv() : null;
+const httpBinding = httpDatabase === null ? null : createHttpBinding(httpDatabase);
+
 const currentClient = (logger: QueryLogger | false) => {
-  const binding = (getCloudflareContext().env as { DB: DatabaseBinding }).DB;
+  const binding = httpBinding ?? (getCloudflareContext().env as { DB: DatabaseBinding }).DB;
   const existing = clients.get(binding);
   if (existing !== undefined) {
     return existing;

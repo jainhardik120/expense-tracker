@@ -1,6 +1,6 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -22,9 +22,17 @@ When the user states a UI rule or preference, add it to this list in the same ch
 
 ## Database
 
-Production is Cloudflare D1 (`expense-tracker`), used by the Worker that serves https://expense-tracker.hardikja.in. `pnpm dev` uses a separate local D1 kept in `web/.wrangler`.
+Production is Cloudflare D1 (`expense-tracker`), used by the Worker that serves https://expense-tracker.hardikja.in. `pnpm dev` uses that same production database over D1's HTTP API when `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_DATABASE_ID` are in the environment, so every local write is real. Without them it uses a separate local D1 in `web/.wrangler`.
 
 - Write queries with the Drizzle query builder. Use raw `sql` only for small expressions it has no function for.
 - Anything specific to one database belongs in `src/db/dialect`, so another Drizzle database can replace D1 later.
 - D1 has no interactive transactions. Use `atomic()` from `src/db/atomic.ts`: read first, then queue the writes, which commit together.
-- `pnpm db:generate` creates a migration, `pnpm db:migrate:local` applies it locally, and a push to `master` applies it to production before deploying. The previous version keeps running until the deploy finishes, so migrations must also work with it.
+- `pnpm db:generate` creates a migration, `pnpm db:migrate:local` applies it to the separate local D1, and a push to `master` applies it to production before deploying. The previous version keeps running until the deploy finishes, so migrations must also work with it.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
