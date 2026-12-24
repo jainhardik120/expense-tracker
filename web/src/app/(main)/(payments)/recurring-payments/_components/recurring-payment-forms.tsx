@@ -90,7 +90,7 @@ export const CreateRecurringPaymentForm = () => {
         router.refresh();
       }}
       schema={createRecurringPaymentSchema}
-      successToast={(result) => `${result.length} recurring payment(s) created`}
+      successToast={() => 'Recurring payment created'}
       titleText="Add Recurring Payment"
     />
   );
@@ -121,7 +121,7 @@ export const UpdateRecurringPaymentForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createRecurringPaymentSchema}
-      successToast={(result) => `${result.length} recurring payment(s) updated`}
+      successToast={() => 'Recurring payment updated'}
       titleText="Update Recurring Payment"
     />
   );

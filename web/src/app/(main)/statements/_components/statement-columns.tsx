@@ -1,10 +1,6 @@
 'use client';
 
-import { CalendarRange, Link2, SquarePen, SquareSlash, Trash } from 'lucide-react';
-
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
-import { RowActions, RowActionTrigger } from '@/components/data-table/row-actions';
-import DeleteConfirmationDialog from '@/components/delete-confirmation-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ZonedDate } from '@/components/zoned-date';
@@ -13,7 +9,6 @@ import type { ColumnDef } from '@/lib/table';
 import { cn } from '@/lib/utils';
 import { getFromAccount, getToAccount } from '@/server/helpers/account';
 import type { FacetCount } from '@/server/helpers/statement';
-import { api } from '@/server/react';
 import {
   type SelfTransferStatement,
   statementKindMap,
@@ -30,107 +25,16 @@ import {
   SelectEditor,
   TagsEditor,
 } from './editable-cells';
-import { UpdateSelfTransferStatementForm } from './self-transfer-statement-forms';
+import { SelfTransferStatementActions, StatementActions } from './statement-actions';
 import {
   hasSignedAmount,
   signedAmountClassName,
   statementKindClassName,
 } from './statement-appearance';
-import { UpdateStatementForm } from './statement-forms';
-import {
-  StatementBudgetYear,
-  StatementBudgetYearNote,
-  StatementLinkDialog,
-} from './statement-link-dialog';
-import { StatementSplitsDialog } from './statement-splits';
+import { StatementBudgetYearNote } from './statement-link-dialog';
+import { StatementAmountNote, StatementSummaryCell } from './statement-summary-cell';
 
-const DeleteButton = ({
-  mutation,
-  id,
-  onRefresh,
-}: {
-  mutation: ReturnType<typeof api.statements.deleteStatement.useMutation>;
-  id: string;
-  onRefresh: () => void;
-}) => (
-  <DeleteConfirmationDialog mutation={mutation} mutationInput={{ id }} refresh={onRefresh}>
-    <RowActionTrigger destructive icon={Trash} label="Delete" />
-  </DeleteConfirmationDialog>
-);
-
-const StatementActions = ({
-  statement,
-  onRefresh,
-  accountsData,
-  friendsData,
-  categories,
-}: {
-  statement: Statement;
-  onRefresh: () => void;
-  accountsData: Account[];
-  friendsData: Friend[];
-  categories: string[];
-}) => {
-  const mutation = api.statements.deleteStatement.useMutation();
-  const { id } = statement;
-
-  return (
-    <RowActions>
-      {statement.statementKind === 'expense' ? (
-        <StatementSplitsDialog
-          statementData={statement}
-          statementId={id}
-          trigger={<RowActionTrigger icon={SquareSlash} label="Splits" />}
-        />
-      ) : null}
-      <StatementLinkDialog
-        statement={statement}
-        trigger={<RowActionTrigger icon={Link2} label="Links" />}
-        onRefresh={onRefresh}
-      />
-      <StatementBudgetYear
-        statement={statement}
-        trigger={<RowActionTrigger icon={CalendarRange} label="Budget year" />}
-        onRefresh={onRefresh}
-      />
-      <UpdateStatementForm
-        accountsData={accountsData}
-        categories={categories}
-        friendsData={friendsData}
-        initialData={statement}
-        refresh={onRefresh}
-        statementId={id}
-        trigger={<RowActionTrigger icon={SquarePen} label="Edit" />}
-      />
-      <DeleteButton id={id} mutation={mutation} onRefresh={onRefresh} />
-    </RowActions>
-  );
-};
-
-const SelfTransferStatementActions = ({
-  statement,
-  onRefresh,
-  accountsData,
-}: {
-  statement: SelfTransferStatement;
-  onRefresh: () => void;
-  accountsData: Account[];
-}) => {
-  const mutation = api.statements.deleteSelfTransferStatement.useMutation();
-  const { id } = statement;
-  return (
-    <RowActions>
-      <UpdateSelfTransferStatementForm
-        accountsData={accountsData}
-        initialData={statement}
-        refresh={onRefresh}
-        statementId={id}
-        trigger={<RowActionTrigger icon={SquarePen} label="Edit" />}
-      />
-      <DeleteButton id={id} mutation={mutation} onRefresh={onRefresh} />
-    </RowActions>
-  );
-};
+const DESKTOP_ONLY = 'max-md:hidden';
 
 type FacetCounts = Record<'account' | 'category' | 'tags' | 'statementKind', FacetCount[]>;
 
@@ -171,6 +75,7 @@ export const createStatementColumns = ({
   lineOptions,
   startingBalance,
   mode,
+  canReorder,
   onCellSave,
   anchorRow,
   setAnchorRow,
@@ -184,6 +89,7 @@ export const createStatementColumns = ({
   activeFilters: { category: string[]; tags: string[] };
   lineOptions: LineOption[];
   mode: 'view' | 'edit';
+  canReorder: boolean;
   onCellSave: (statement: Statement, patch: Partial<Statement>) => void;
   anchorRow: number | null;
   setAnchorRow: (index: number | null) => void;
@@ -251,18 +157,22 @@ export const createStatementColumns = ({
     cell: ({ row }) => {
       const date = row.original.createdAt;
       return (
-        <div>
-          <ZonedDate pattern={DATE_FORMAT.dateTime} value={date} />
-          {isSelfTransfer(row.original) ? null : (
-            <StatementBudgetYearNote statement={row.original} />
-          )}
-        </div>
+        <>
+          <StatementSummaryCell statement={row.original} />
+          <div className="max-md:hidden">
+            <ZonedDate pattern={DATE_FORMAT.dateTime} value={date} />
+            {isSelfTransfer(row.original) ? null : (
+              <StatementBudgetYearNote statement={row.original} />
+            )}
+          </div>
+        </>
       );
     },
     id: 'date',
     meta: {
       label: 'Date',
       variant: 'dateRange',
+      className: 'max-md:w-full! max-md:max-w-0',
     },
     enableColumnFilter: true,
     enableSorting: true,
@@ -281,6 +191,7 @@ export const createStatementColumns = ({
     ),
     meta: {
       label: 'Statement Kind',
+      className: DESKTOP_ONLY,
       variant: 'multiSelect',
       options: withCounts(
         Object.entries(statementKindMap).map(([key, value]) => ({ label: value, value: key })),
@@ -298,14 +209,17 @@ export const createStatementColumns = ({
       const statement = row.original;
       const amount = Number.parseFloat(statement.amount);
       const display = (
-        <span
-          className={cn(
-            'font-medium tabular-nums',
-            hasSignedAmount(statement) && signedAmountClassName(amount),
-          )}
-        >
-          {formatCurrency(amount)}
-        </span>
+        <>
+          <span
+            className={cn(
+              'font-medium tabular-nums',
+              hasSignedAmount(statement) && signedAmountClassName(amount),
+            )}
+          >
+            {formatCurrency(amount)}
+          </span>
+          <StatementAmountNote statement={statement} />
+        </>
       );
       if (isSelfTransfer(statement)) {
         return display;
@@ -328,6 +242,7 @@ export const createStatementColumns = ({
     meta: {
       align: 'right',
       label: 'Amount',
+      className: 'max-md:w-auto!',
     },
   },
   {
@@ -362,6 +277,7 @@ export const createStatementColumns = ({
     },
     meta: {
       label: 'Category',
+      className: DESKTOP_ONLY,
       variant: 'multiSelect',
       options: withCounts(
         categories.map((category) => ({ label: category, value: category })),
@@ -379,6 +295,7 @@ export const createStatementColumns = ({
     cell: ({ row }) => <>{getFromAccount(row.original) ?? '-'}</>,
     meta: {
       label: 'Account',
+      className: DESKTOP_ONLY,
       variant: 'multiSelect',
       options: withCounts(
         [
@@ -398,6 +315,7 @@ export const createStatementColumns = ({
     cell: ({ row }) => <>{getToAccount(row.original) ?? '-'}</>,
     meta: {
       label: 'To Account',
+      className: DESKTOP_ONLY,
     },
   },
   {
@@ -428,6 +346,7 @@ export const createStatementColumns = ({
     meta: {
       align: 'right',
       label: 'Split',
+      className: DESKTOP_ONLY,
       variant: 'numberCompare',
     },
     enableColumnFilter: true,
@@ -455,6 +374,7 @@ export const createStatementColumns = ({
     meta: {
       align: 'right',
       label: 'Expense',
+      className: DESKTOP_ONLY,
     },
   },
   ...((startingBalance === undefined
@@ -471,6 +391,7 @@ export const createStatementColumns = ({
           meta: {
             align: 'right',
             label: 'Final Balance',
+            className: DESKTOP_ONLY,
           },
         },
       ]) satisfies ColumnDef<Statement | SelfTransferStatement>[]),
@@ -510,6 +431,7 @@ export const createStatementColumns = ({
     },
     meta: {
       label: 'Tags',
+      className: DESKTOP_ONLY,
       variant: 'multiSelect',
       options: withCounts(
         tags.map((tag) => ({ label: tag, value: tag })),
@@ -546,17 +468,22 @@ export const createStatementColumns = ({
     },
     meta: {
       label: 'Actions',
+      className: 'max-md:w-auto!',
       selectable: false,
     },
     enableHiding: false,
   },
-  {
-    id: 'drag-handle',
-    header: '',
-    meta: { selectable: false },
-    cell: () => <ReorderHandle />,
-    enableSorting: false,
-    enableHiding: false,
-    size: 40,
-  },
+  ...((canReorder
+    ? [
+        {
+          id: 'drag-handle',
+          header: '',
+          meta: { selectable: false, className: DESKTOP_ONLY },
+          cell: () => <ReorderHandle />,
+          enableSorting: false,
+          enableHiding: false,
+          size: 40,
+        },
+      ]
+    : []) satisfies ColumnDef<Statement | SelfTransferStatement>[]),
 ];

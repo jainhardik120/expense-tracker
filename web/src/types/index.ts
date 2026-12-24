@@ -28,17 +28,19 @@ export const statementKindMap = {
   friend_transaction: 'Friend Transaction',
   self_transfer: 'Self Transfer',
 };
+const NUMBER_MESSAGE = 'Enter a number';
+
 export const amount = z
   .string()
   .refine((val) => val !== '', {
-    message: 'Expected a number value',
+    message: NUMBER_MESSAGE,
   })
   .refine((val) => !Number.isNaN(parseInt(val, 10)), {
-    message: 'Expected number, received a string',
+    message: NUMBER_MESSAGE,
   });
 
 const optionalAmount = z.string().refine((val) => val === '' || !Number.isNaN(parseInt(val, 10)), {
-  message: 'Expected number, received a string',
+  message: NUMBER_MESSAGE,
 });
 
 const MAX_DAYS_IN_MONTH = 31;
@@ -52,17 +54,64 @@ export const creditCardBillingDateSchema = z
 
 export const createAccountSchema = z.object({
   startingBalance: amount,
-  accountName: z.string(),
+  accountName: z.string().trim().min(1, 'Enter a name for the account'),
 });
 
 export const createStatementSchema = z.object({
   amount: amount,
-  category: z.string().min(1),
+  category: z.string().min(1, 'Choose or type a category'),
   tags: z.string().array(),
   accountId: z.string().nullish(),
   friendId: z.string().nullish(),
   statementKind: z.enum(statementKinds),
   createdAt: z.date(),
+});
+
+export const EXPENSE_AMOUNT_MESSAGE =
+  'An expense must be above 0. Record a refund as an outside transaction.';
+
+type StatementEntry = {
+  amount: string;
+  statementKind: (typeof statementKinds)[number];
+  accountId?: string | null;
+  friendId?: string | null;
+};
+
+export const statementIssue = ({
+  amount: value,
+  statementKind,
+  accountId,
+  friendId,
+}: StatementEntry): { path: 'amount' | 'accountId' | 'friendId'; message: string } | null => {
+  if (statementKind === 'expense' && Number(value) <= 0) {
+    return { path: 'amount', message: EXPENSE_AMOUNT_MESSAGE };
+  }
+  const hasAccount = (accountId ?? '') !== '';
+  const hasFriend = (friendId ?? '') !== '';
+  if (statementKind === 'friend_transaction') {
+    return hasFriend ? null : { path: 'friendId', message: 'Choose the friend' };
+  }
+  if (statementKind === 'outside_transaction') {
+    if (!hasAccount) {
+      return { path: 'accountId', message: 'Choose the account' };
+    }
+    return hasFriend
+      ? { path: 'friendId', message: 'An outside transaction cannot have a friend' }
+      : null;
+  }
+  if (hasAccount && hasFriend) {
+    return { path: 'friendId', message: 'Choose either an account or a friend, not both' };
+  }
+  return hasAccount || hasFriend
+    ? null
+    : { path: 'accountId', message: 'Choose the account or the friend that paid' };
+};
+
+export const statementFormSchema = createStatementSchema.superRefine((value, ctx) => {
+  const issue = statementIssue(value);
+  if (issue !== null) {
+    ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
+  }
 });
 
 const BALANCE_CHECK_NOTE_MAX_LENGTH = 200;
@@ -75,32 +124,42 @@ export const balanceCheckSchema = z.object({
 });
 
 export const createFriendSchema = z.object({
-  name: z.string(),
+  name: z.string().trim().min(1, 'Enter a name'),
 });
 
+const friendChoice = z.uuidv4('Choose a friend');
+const accountChoice = z.uuidv4('Choose an account');
+
 export const createSplitSchema = z.object({
-  friendId: z.uuidv4(),
+  friendId: friendChoice,
   amount: amount,
 });
 
 export const ONE_HUNDRED_PERCENTAGE = 100;
 
 export const bulkSplitSchema = z.object({
-  friendId: z.uuidv4(),
+  friendId: friendChoice,
   percentage: amount,
 });
 
 export const createEmiSplitSchema = z.object({
-  friendId: z.uuidv4(),
+  friendId: friendChoice,
   percentage: amount,
 });
 
 export const createSelfTransferSchema = z.object({
-  fromAccountId: z.uuidv4(),
-  toAccountId: z.uuidv4(),
+  fromAccountId: accountChoice,
+  toAccountId: accountChoice,
   amount: amount,
   createdAt: z.date(),
 });
+
+export const SAME_ACCOUNT_MESSAGE = 'Choose a different account from the one the money leaves';
+
+export const selfTransferFormSchema = createSelfTransferSchema.refine(
+  (value) => value.fromAccountId !== value.toAccountId,
+  { path: ['toAccountId'], message: SAME_ACCOUNT_MESSAGE },
+);
 
 export const createInvestmentSchema = z
   .object({
@@ -475,7 +534,7 @@ export const emiParser = {
   ...pageParser,
   creditId: parseAsArrayOf(parseAsString, ',').withDefault([]),
   accountId: parseAsArrayOf(parseAsString, ',').withDefault([]),
-  completed: parseAsBoolean,
+  finished: parseAsBoolean.withDefault(false),
 };
 
 export const smsNotificationParser = {

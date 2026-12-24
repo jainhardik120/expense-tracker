@@ -26,6 +26,7 @@ import {
   sortFn_datetime,
   sortFn_text,
   tableFeatures,
+  type Cell as TanstackCell,
   type Column as TanstackColumn,
   type ColumnDef as TanstackColumnDef,
   type Row as TanstackRow,
@@ -78,6 +79,11 @@ export type ColumnDef<TData extends RowData, TValue = unknown> = TanstackColumnD
 export type Table<TData extends RowData> = ReactTable<AppTableFeatures, TData>;
 export type Row<TData extends RowData> = TanstackRow<AppTableFeatures, TData>;
 export type Column<TData extends RowData, TValue = unknown> = TanstackColumn<
+  AppTableFeatures,
+  TData,
+  TValue
+>;
+export type Cell<TData extends RowData, TValue = unknown> = TanstackCell<
   AppTableFeatures,
   TData,
   TValue

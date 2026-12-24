@@ -157,11 +157,20 @@ export const EditLine = ({
   );
 };
 
-export const DeleteLine = ({ id, budgetYearId }: { id: string; budgetYearId: string }) => {
+export const DeleteLine = ({
+  id,
+  name,
+  budgetYearId,
+}: {
+  id: string;
+  name: string;
+  budgetYearId: string;
+}) => {
   const router = useRouter();
   const mutation = api.budget.deleteLine.useMutation();
   return (
     <DeleteConfirmationDialog
+      item={name}
       mutation={mutation}
       mutationInput={{ id, budgetYearId }}
       refresh={() => {

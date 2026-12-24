@@ -16,7 +16,7 @@ export const classificationLabels = {
 };
 
 export const statusPresentation = {
-  actual: { label: 'Actual', variant: 'default' as const },
+  actual: { label: 'Actual', variant: 'success' as const },
   forecast: { label: 'Forecast', variant: 'secondary' as const },
   awaiting: { label: 'Awaiting link', variant: 'outline' as const },
 };

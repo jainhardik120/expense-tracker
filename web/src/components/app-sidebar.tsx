@@ -6,17 +6,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import {
-  CreditCard,
-  DollarSign,
-  LineChart,
-  Sheet,
-  FileBarChart,
-  Banknote,
-  Inbox,
-  Target,
-} from 'lucide-react';
-
-import {
   Sidebar,
   SidebarContent,
   SidebarGroup,
@@ -27,70 +16,20 @@ import {
   SidebarRail,
 } from '@/components/ui/sidebar';
 
-const links = [
-  {
-    label: 'Dashboard',
-    href: '/',
-    icon: LineChart,
-  },
-  {
-    label: 'EMIs & recurring',
-    href: '/emis',
-    icon: CreditCard,
-    also: ['/recurring-payments', '/emi-calculator'],
-  },
-  {
-    label: 'Investments',
-    href: '/investments',
-    icon: DollarSign,
-  },
-  {
-    label: 'Salary & Tax',
-    href: '/salary',
-    icon: Banknote,
-  },
-  {
-    label: 'Budget',
-    href: '/budget',
-    icon: Target,
-  },
-  {
-    label: 'Reports',
-    href: '/reports',
-    icon: FileBarChart,
-  },
-  {
-    label: 'Inbox',
-    href: '/inbox',
-    icon: Inbox,
-  },
-  {
-    label: 'Statements',
-    href: '/statements',
-    icon: Sheet,
-  },
-];
+import { isNavLinkActive, NAV_LINKS } from './nav-links';
 
 export const AppSidebar = ({ ...props }: React.ComponentProps<typeof Sidebar>) => {
   const pathname = usePathname();
   return (
     <Sidebar {...props}>
+      <p className="flex h-16 shrink-0 items-center border-b px-4 font-bold">Expense Tracker</p>
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {links.map((item) => (
+              {NAV_LINKS.map((item) => (
                 <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={
-                      item.href === '/'
-                        ? pathname === item.href
-                        : [item.href, ...(item.also ?? [])].some(
-                            (href) => pathname === href || pathname.startsWith(`${href}/`),
-                          )
-                    }
-                  >
+                  <SidebarMenuButton asChild isActive={isNavLinkActive(item, pathname)}>
                     <Link href={item.href} prefetch={false}>
                       <item.icon />
                       {item.label}

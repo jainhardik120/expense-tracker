@@ -31,7 +31,7 @@ export const CreateFriendForm = ({ refresh }: { refresh?: () => void }) => {
       mutation={mutation}
       refresh={refresh}
       schema={createFriendSchema}
-      successToast={(result) => `${result.length} friend(s) created`}
+      successToast={() => 'Friend created'}
       titleText="Create Friend"
     />
   );
@@ -61,7 +61,7 @@ export const UpdateFriendForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createFriendSchema}
-      successToast={(result) => `${result.length} friend(s) updated`}
+      successToast={() => 'Friend updated'}
       titleText="Update Friend"
     />
   );

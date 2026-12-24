@@ -161,7 +161,7 @@ const AdditionMode = ({ addition, context }: { addition: Addition; context: Revi
         context.update([addition.id], { mode: mode === 'fold' ? 'fold' : 'new' });
       }}
     >
-      <SelectTrigger className="h-7 w-full max-w-72 text-xs">
+      <SelectTrigger aria-label="What to do with this row" className="h-7 w-full max-w-72 text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -374,7 +374,9 @@ export const reviewColumns = (context: ReviewContext): Array<ColumnDef<ReviewRow
         >
           {({ stop }) => (
             <SelectEditor
-              options={KIND_OPTIONS}
+              options={KIND_OPTIONS.filter(
+                (option) => option.value !== 'expense' || editing.addition.direction === 'debit',
+              )}
               stop={stop}
               value={editing.decision.statementKind}
               onSave={(next) => {

@@ -7,8 +7,8 @@ export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
   missed: 'Missed',
 };
 
-const VARIANT: Record<PaymentStatus, 'default' | 'outline' | 'destructive'> = {
-  paid: 'default',
+const VARIANT: Record<PaymentStatus, 'success' | 'outline' | 'destructive'> = {
+  paid: 'success',
   upcoming: 'outline',
   missed: 'destructive',
 };

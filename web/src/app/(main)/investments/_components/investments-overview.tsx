@@ -265,7 +265,7 @@ export const InvestmentsOverview = ({
 
   const viewPicker = (
     <Select value={viewSelection} onValueChange={setViewSelection}>
-      <SelectTrigger className="w-full">
+      <SelectTrigger aria-label="Portfolio to show" className="w-full">
         <SelectValue placeholder="Select portfolio or instrument" />
       </SelectTrigger>
       <SelectContent>
@@ -354,7 +354,7 @@ export const InvestmentsOverview = ({
     </>
   );
   const chartTabs = (
-    <div className="flex [scrollbar-width:none] gap-1 overflow-x-auto">
+    <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
       {(isAggregateView ? AGGREGATE_CHARTS : INSTRUMENT_CHARTS).map((item) => (
         <Button
           key={item.key}

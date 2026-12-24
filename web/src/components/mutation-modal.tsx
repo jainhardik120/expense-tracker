@@ -47,24 +47,44 @@ const submit = <Output, MutationInput, MutationResult>(
     ? props.mutation.mutateAsync(values)
     : props.mutation.mutateAsync(props.mapInput(values));
 
+const MutationForm = <T extends FieldValues, U extends FieldValues, MutationInput, MutationResult>(
+  props: Props<T, U, MutationInput, MutationResult> & { close: () => void },
+) => {
+  const [saved, setSaved] = useState(false);
+  const onSubmit = async (values: U) => {
+    let result: MutationResult;
+    try {
+      result = await submit(props, values);
+    } catch (error) {
+      toast.error(errorMessage(error));
+      return;
+    }
+    setSaved(true);
+    toast(props.successToast(result));
+    props.close();
+    try {
+      await props.refresh?.(result);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
+  return (
+    <DynamicForm
+      {...props}
+      showSubmitButton
+      submitButtonDisabled={saved || props.submitButtonDisabled}
+      submittingText={props.submittingText ?? 'Saving…'}
+      onSubmit={onSubmit}
+    />
+  );
+};
+
 const MutationModal = <T extends FieldValues, U extends FieldValues, MutationInput, MutationResult>(
   props: Props<T, U, MutationInput, MutationResult>,
 ) => {
   const [localOpen, setLocalOpen] = useState(false);
   const open = props.dialog?.open ?? localOpen;
   const setOpen = props.dialog?.onOpenChange ?? setLocalOpen;
-  const onSubmit = (values: U) => {
-    submit(props, values)
-      .then((result) => {
-        toast(props.successToast(result));
-        setOpen(false);
-        return props.refresh?.(result);
-      })
-      .catch((err) => {
-        setOpen(false);
-        toast.error(errorMessage(err));
-      });
-  };
   return (
     <Modal
       className={props.modalClassName}
@@ -75,7 +95,12 @@ const MutationModal = <T extends FieldValues, U extends FieldValues, MutationInp
       trigger={props.button}
     >
       {props.customDescription}
-      <DynamicForm {...props} showSubmitButton onSubmit={onSubmit} />
+      <MutationForm
+        {...props}
+        close={() => {
+          setOpen(false);
+        }}
+      />
     </Modal>
   );
 };

@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
 
+import { EXPENSE_AMOUNT_MESSAGE } from '@/types';
+
 import {
   buildInitialRow,
   formatGridDate,
@@ -178,7 +180,10 @@ test('a row needs a category and a non-zero amount', () => {
   expect(getFieldsProblem(fields({ category: '   ' }))).toBe(CATEGORY_REQUIRED);
   expect(getFieldsProblem(fields({ amount: 0 }))).toBe('Amount is required');
   expect(getFieldsProblem(fields({ amount: Number.NaN }))).toBe('Amount is required');
-  expect(getFieldsProblem(fields({ amount: -20 }))).toBeNull();
+  expect(getFieldsProblem(fields({ amount: -20 }))).toBe(EXPENSE_AMOUNT_MESSAGE);
+  expect(
+    getFieldsProblem(fields({ amount: -20, statementKind: 'outside_transaction' })),
+  ).toBeNull();
 });
 
 test('an unticked row is never a problem, however broken', () => {

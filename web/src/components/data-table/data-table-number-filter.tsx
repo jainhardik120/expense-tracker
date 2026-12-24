@@ -110,7 +110,7 @@ export const DataTableNumberFilter = <TData extends RowData>({
             setOperator(value as NumberFilterOperator);
           }}
         >
-          <SelectTrigger className="h-8 w-full">
+          <SelectTrigger aria-label="Comparison" className="h-8 w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

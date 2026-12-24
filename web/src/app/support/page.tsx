@@ -7,7 +7,7 @@ import type { Metadata } from 'next';
 const CONTACT_EMAIL = 'jainhardik120@gmail.com';
 
 export const metadata: Metadata = {
-  title: 'Support | Expense Tracker',
+  title: 'Support',
   description: 'Support and contact information for Expense Tracker.',
 };
 

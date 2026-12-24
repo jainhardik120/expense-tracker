@@ -27,7 +27,7 @@ export const dragHandleColumn = <T extends RowData>(
   cell: ({ row }) =>
     isFixed?.(row.original) === true ? null : (
       <SortableItemHandle asChild>
-        <Button className="size-8" size="icon" variant="ghost">
+        <Button aria-label="Drag to reorder" className="size-8" size="icon" variant="ghost">
           <GripVertical className="size-4" />
         </Button>
       </SortableItemHandle>

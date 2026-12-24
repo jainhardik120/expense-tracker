@@ -23,7 +23,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Expense Tracker',
+  title: { default: 'Expense Tracker', template: '%s | Expense Tracker' },
   description:
     'Track expenses, shared costs, self transfers, balances, and bank SMS alerts in one place.',
 };
@@ -49,7 +49,7 @@ export default function RootLayout({
             >
               <NextTopLoader />
               <TRPCReactProvider>{children}</TRPCReactProvider>
-              <Toaster />
+              <Toaster mobileOffset={8} offset={8} position="top-center" />
             </ThemeProvider>
           </NuqsAdapter>
         </PostHogProvider>

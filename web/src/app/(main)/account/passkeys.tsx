@@ -32,7 +32,8 @@ const DeletePasskeyDialog = ({ id, refetch }: { id: string; refetch: () => void 
   const [isDeletePasskey, setIsDeletePasskey] = useState<boolean>(false);
   return (
     <DeleteConfirmationDialog
-      description="Are you sure you want to delete this passkey?"
+      description="You will not be able to sign in with it any more."
+      item="this passkey"
       mutation={{
         mutateAsync: async () => {
           await authClient.passkey.deletePasskey({

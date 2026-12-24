@@ -36,6 +36,7 @@ const Autocomplete = ({
   placeholder = 'Select or type...',
   disabled = false,
   className,
+  id,
 }: AutocompleteProps) => {
   const [open, setOpen] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState('');
@@ -69,7 +70,7 @@ const Autocomplete = ({
   }, [internalValue, options]);
 
   const handleSelect = (selectedValue: string) => {
-    const newValue = selectedValue === internalValue ? '' : selectedValue;
+    const newValue = searchValue === '' && selectedValue === internalValue ? '' : selectedValue;
     setInternalValue(newValue);
     onValueChange(newValue);
     setOpen(false);
@@ -117,6 +118,7 @@ const Autocomplete = ({
             className,
           )}
           disabled={disabled}
+          id={id}
           role="combobox"
           variant="outline"
           onClick={handleButtonClick}

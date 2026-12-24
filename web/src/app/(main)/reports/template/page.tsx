@@ -8,6 +8,8 @@ import type { ReportTemplate } from '@helix-hq/pdf-report';
 
 const PREVIEW_PERIOD_COUNT = 4;
 
+export const metadata = { title: 'Report template' };
+
 export default async function ReportTemplatePage() {
   const timezone = await getTimezone();
   const [stored, boundaries] = await Promise.all([

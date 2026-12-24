@@ -1,3 +1,4 @@
+import { TRPCError } from '@trpc/server';
 import {
   and,
   eq,
@@ -48,6 +49,7 @@ import {
   parseStatementSort,
   type statementParserSchema,
   type createStatementSchema,
+  statementIssue,
 } from '@/types';
 
 import { buildQueryConditions } from '.';
@@ -913,6 +915,13 @@ export const getStatementFacetCounts = instrumentedFunction(
 export const asOptionalId = (value: string | null | undefined) =>
   value === undefined || value === null || value === '' ? null : value;
 
+export const assertValidStatement = (entry: Parameters<typeof statementIssue>[0]) => {
+  const issue = statementIssue(entry);
+  if (issue !== null) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: issue.message });
+  }
+};
+
 export const prepareLinkedStatement = async (
   db: Database,
   userId: string,
@@ -921,6 +930,7 @@ export const prepareLinkedStatement = async (
 ) => {
   const accountId = asOptionalId(input.accountId);
   const friendId = asOptionalId(input.friendId);
+  assertValidStatement({ ...input, accountId, friendId });
   await assertOwnsAccountsAndFriends(db, userId, {
     accountIds: [accountId],
     friendIds: [friendId],

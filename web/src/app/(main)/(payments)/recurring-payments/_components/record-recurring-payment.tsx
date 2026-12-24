@@ -92,7 +92,7 @@ export const RecordRecurringPayment = ({ payment }: { payment: RecurringPayment 
               setPicked(value);
             }}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger aria-label="Payment date" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

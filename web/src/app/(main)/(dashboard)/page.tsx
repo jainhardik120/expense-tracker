@@ -48,6 +48,8 @@ const cardSummary = (aggregation: Aggregation) => ({
   myExpensesTotal: aggregation.myExpensesTotal,
 });
 
+export const metadata = { title: 'Dashboard' };
+
 export default async function Page({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParams> }>) {

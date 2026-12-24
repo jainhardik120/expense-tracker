@@ -13,9 +13,10 @@ import { Button } from '@/components/ui/button';
 import { api } from '@/server/react';
 import {
   type Account,
-  createStatementSchema,
+  type createStatementSchema,
   type Friend,
   type Statement,
+  statementFormSchema,
   statementKindMap,
   statementParser,
 } from '@/types';
@@ -31,14 +32,16 @@ export const statementFormFields = (
       label: 'Statement Kind',
       type: 'select',
       placeholder: 'Select Statement Kind',
-      options: Object.entries(statementKindMap).map(([value, label]) => ({
-        label,
-        value,
-      })),
+      options: Object.entries(statementKindMap)
+        .filter(([value]) => value !== 'self_transfer')
+        .map(([value, label]) => ({
+          label,
+          value,
+        })),
     },
     {
       name: 'accountId',
-      label: 'Account ID',
+      label: 'Account',
       type: 'select',
       placeholder: 'Select Account',
       options: accountsData.map((account) => ({
@@ -48,9 +51,11 @@ export const statementFormFields = (
     },
     {
       name: 'friendId',
-      label: 'Friend ID',
+      label: 'Friend',
       type: 'select',
       placeholder: 'Select Friend',
+      displayCondition: (values) => values.statementKind !== 'outside_transaction',
+      valueWhenHidden: '',
       options: friendsData.map((account) => ({
         label: account.name,
         value: account.id,
@@ -68,6 +73,7 @@ export const statementFormFields = (
       label: 'Amount',
       type: 'number',
       placeholder: 'Amount',
+      description: 'For outside and friend transactions, use a minus amount for money going out.',
     },
     {
       name: 'tags',
@@ -137,8 +143,8 @@ export const CreateStatementForm = ({
         await onSuccess?.(result[0].id);
         router.refresh();
       }}
-      schema={createStatementSchema}
-      successToast={(result) => `${result.length} statement(s) created`}
+      schema={statementFormSchema}
+      successToast={() => 'Statement created'}
       titleText="Add Statement"
     />
   );
@@ -178,8 +184,8 @@ export const UpdateStatementForm = ({
       mapInput={(values) => ({ ...values, id: statementId })}
       mutation={mutation}
       refresh={refresh}
-      schema={createStatementSchema}
-      successToast={(result) => `${result.length} statement(s) updated`}
+      schema={statementFormSchema}
+      successToast={() => 'Statement updated'}
       titleText="Update Statement"
     />
   );

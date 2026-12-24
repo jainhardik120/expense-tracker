@@ -3,6 +3,8 @@ import { api } from '@/server/server';
 import { ReportPanel } from './_components/report-panel';
 import ReportsTable from './_components/reports-table';
 
+export const metadata = { title: 'Reports' };
+
 export default async function ReportsPage() {
   const [reportData, boundaries] = await Promise.all([
     api.reports.getAggregatedReport(),

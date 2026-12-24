@@ -13,7 +13,7 @@ import {
 } from '@/db/schema';
 import { zonedFormat, localWallClock } from '@/lib/date';
 import type { Database } from '@/lib/db';
-import { DATE_FORMAT } from '@/lib/format';
+import { BEGINNING_LABEL, DATE_FORMAT, isBeginningOfTime } from '@/lib/format';
 import { instrumentedFunction } from '@/lib/instrumentation';
 import { parseFloatSafe } from '@/server/helpers/emi-calculations';
 
@@ -118,7 +118,7 @@ export const buildReportInput = instrumentedFunction(
         index,
         start: boundary.boundaryDate.toISOString(),
         end: end.toISOString(),
-        label: `${zonedFormat(boundary.boundaryDate, DATE_FORMAT.date, timezone)} – ${zonedFormat(end, DATE_FORMAT.date, timezone)}`,
+        label: `${isBeginningOfTime(boundary.boundaryDate) ? BEGINNING_LABEL : zonedFormat(boundary.boundaryDate, DATE_FORMAT.date, timezone)} – ${zonedFormat(end, DATE_FORMAT.date, timezone)}`,
       };
     });
     const periodStarts = periods.map((period) => new Date(period.start).getTime());

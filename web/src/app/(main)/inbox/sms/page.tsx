@@ -7,6 +7,8 @@ import Table from './_components/table';
 
 const loader = createLoader(smsNotificationParser);
 
+export const metadata = { title: 'SMS inbox' };
+
 export default async function SmsNotificationsPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParams> }>) {

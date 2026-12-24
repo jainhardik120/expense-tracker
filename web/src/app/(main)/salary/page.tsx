@@ -4,6 +4,8 @@ import { EARLIEST_FINANCIAL_YEAR, LATEST_FINANCIAL_YEAR } from '@/types';
 
 import { SalaryDashboard } from './salary-dashboard';
 
+export const metadata = { title: 'Salary & Tax' };
+
 export default async function SalaryPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>) {

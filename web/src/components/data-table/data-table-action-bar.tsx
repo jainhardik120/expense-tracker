@@ -14,6 +14,9 @@ import { useIsHydrated } from '@/hooks/use-is-hydrated';
 import type { Table } from '@/lib/table';
 import { cn } from '@/lib/utils';
 
+const OPEN_LAYER_SELECTOR =
+  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+
 interface DataTableActionBarProps<TData extends RowData> extends React.ComponentProps<
   typeof motion.div
 > {
@@ -34,7 +37,11 @@ const DataTableActionBar = <TData extends RowData>({
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        document.querySelector(OPEN_LAYER_SELECTOR) === null
+      ) {
         table.toggleAllRowsSelected(false);
       }
     };
@@ -143,7 +150,13 @@ const DataTableActionBarSelection = <TData extends RowData>({
       <Separator className="mr-1 ml-2 data-[orientation=vertical]:h-4" orientation="vertical" />
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button className="size-5" size="icon" variant="ghost" onClick={onClearSelection}>
+          <Button
+            aria-label="Clear selection"
+            className="size-5"
+            size="icon"
+            variant="ghost"
+            onClick={onClearSelection}
+          >
             <X className="size-3.5" />
           </Button>
         </TooltipTrigger>

@@ -19,19 +19,10 @@ import {
 } from '@/components/ui/table';
 import { useCellRangeSelection } from '@/hooks/use-cell-range-selection';
 import { getCommonPinningStyles } from '@/lib/data-table';
-import type { Column, Row, Table as TanstackTable } from '@/lib/table';
+import type { Cell, Column, Row, Table as TanstackTable } from '@/lib/table';
 import { cn } from '@/lib/utils';
 
 import { RowContextMenu, type RowMenuAction } from './row-context-menu';
-
-const RowMenuIf = ({
-  actions,
-  children,
-}: {
-  actions: RowMenuAction[] | undefined;
-  children: React.ReactElement;
-}) =>
-  actions === undefined ? children : <RowContextMenu actions={actions}>{children}</RowContextMenu>;
 
 const alignmentClass = <TData extends RowData, TValue>(column: Column<TData, TValue>) =>
   column.columnDef.meta?.align === 'right' ? 'text-right tabular-nums' : undefined;
@@ -63,6 +54,14 @@ type DataTableProps<TData extends RowData> = React.ComponentProps<'div'> & {
   enableCellSelection?: boolean;
   getRowClassName?: (item: TData) => string | undefined;
   rowMenu?: (row: TData) => RowMenuAction[];
+  emptyText?: React.ReactNode;
+};
+
+const CellContent = <TData extends RowData, TValue>({ cell }: { cell: Cell<TData, TValue> }) => {
+  const render = cell.column.columnDef.cell;
+  return typeof render === 'function'
+    ? (render as (context: unknown) => React.ReactNode)(cell.getContext())
+    : flexRender(render, cell.getContext());
 };
 
 const SortableContentIf = ({
@@ -72,23 +71,6 @@ const SortableContentIf = ({
   enabled: boolean;
   children: React.ReactElement;
 }) => (enabled ? <SortableContent asChild>{children}</SortableContent> : children);
-
-const SortableItemIf = ({
-  enabled,
-  value,
-  children,
-}: {
-  enabled: boolean;
-  value: string;
-  children: React.ReactElement;
-}) =>
-  enabled ? (
-    <SortableItem asChild value={value}>
-      {children}
-    </SortableItem>
-  ) : (
-    children
-  );
 
 const INTERACTIVE_SELECTOR = 'a, button, input, select, textarea, [role="checkbox"]';
 
@@ -109,17 +91,84 @@ export const DataTable = <TData extends RowData>({
   enableCellSelection = false,
   getRowClassName,
   rowMenu,
+  emptyText = 'No results.',
   ...props
 }: DataTableProps<TData>) => {
   const { rows } = table.getRowModel();
   const sortable = onValueChange !== undefined;
   const hasRows = rows.length > 0;
+  const showPagination = enablePagination && (hasRows || table.state.pagination.pageIndex > 0);
   const hasSelectedRows = table.getFilteredSelectedRowModel().rows.length > 0;
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const cellSelection = useCellRangeSelection({
     enabled: enableCellSelection,
     containerRef: bodyRef,
   });
+
+  const renderRow = (row: Row<TData>) => {
+    const value = getItemValue(row.original);
+    const tableRow = (
+      <TableRow
+        className={cn(onRowClick !== undefined && 'hover:bg-muted/50 cursor-pointer')}
+        data-state={row.getIsSelected() && 'selected'}
+        onClick={
+          onRowClick === undefined
+            ? undefined
+            : (event) => {
+                if ((event.target as HTMLElement).closest(INTERACTIVE_SELECTOR) !== null) {
+                  return;
+                }
+                onRowClick(row.original);
+              }
+        }
+      >
+        {row.getVisibleCells().map((cell, columnIndex) => (
+          <TableCell
+            key={cell.id}
+            className={cn(
+              'relative h-10 py-1',
+              getRowClassName?.(row.original) ?? (background ? 'bg-background' : undefined),
+              alignmentClass(cell.column),
+              cell.column.columnDef.meta?.className,
+              enableCellSelection &&
+                cell.column.columnDef.meta?.selectable !== false &&
+                cellSelection.isSelected(row.index, columnIndex) &&
+                'bg-primary/15',
+            )}
+            data-cell-col={
+              enableCellSelection && cell.column.columnDef.meta?.selectable !== false
+                ? columnIndex
+                : undefined
+            }
+            data-cell-row={
+              enableCellSelection && cell.column.columnDef.meta?.selectable !== false
+                ? row.index
+                : undefined
+            }
+            style={{
+              ...getCommonPinningStyles({ column: cell.column, withBorder: true }),
+              ...widthStyle(cell.column, layout),
+            }}
+          >
+            <CellContent cell={cell} />
+          </TableCell>
+        ))}
+      </TableRow>
+    );
+    const item = sortable ? (
+      <SortableItem asChild value={value}>
+        {tableRow}
+      </SortableItem>
+    ) : (
+      tableRow
+    );
+    const actions = rowMenu?.(row.original);
+    return (
+      <React.Fragment key={value}>
+        {actions === undefined ? item : <RowContextMenu actions={actions}>{item}</RowContextMenu>}
+      </React.Fragment>
+    );
+  };
 
   const tableElement = (
     <>
@@ -130,7 +179,11 @@ export const DataTable = <TData extends RowData>({
               {headerGroup.headers.map((header) => (
                 <TableHead
                   key={header.id}
-                  className={cn(background && 'bg-background', alignmentClass(header.column))}
+                  className={cn(
+                    background && 'bg-background',
+                    alignmentClass(header.column),
+                    header.column.columnDef.meta?.className,
+                  )}
                   colSpan={header.colSpan}
                   style={{
                     ...getCommonPinningStyles({ column: header.column, withBorder: true }),
@@ -148,68 +201,11 @@ export const DataTable = <TData extends RowData>({
         <SortableContentIf enabled={sortable}>
           <TableBody>
             {hasRows ? (
-              rows.map((row) => (
-                <SortableItemIf
-                  key={getItemValue(row.original)}
-                  enabled={sortable}
-                  value={getItemValue(row.original)}
-                >
-                  <RowMenuIf actions={rowMenu?.(row.original)}>
-                    <TableRow
-                      className={cn(onRowClick !== undefined && 'hover:bg-muted/50 cursor-pointer')}
-                      data-state={row.getIsSelected() && 'selected'}
-                      onClick={
-                        onRowClick === undefined
-                          ? undefined
-                          : (event) => {
-                              if (
-                                (event.target as HTMLElement).closest(INTERACTIVE_SELECTOR) !== null
-                              ) {
-                                return;
-                              }
-                              onRowClick(row.original);
-                            }
-                      }
-                    >
-                      {row.getVisibleCells().map((cell, columnIndex) => (
-                        <TableCell
-                          key={cell.id}
-                          className={cn(
-                            'relative h-10 py-1',
-                            getRowClassName?.(row.original) ??
-                              (background ? 'bg-background' : undefined),
-                            alignmentClass(cell.column),
-                            enableCellSelection &&
-                              cell.column.columnDef.meta?.selectable !== false &&
-                              cellSelection.isSelected(row.index, columnIndex) &&
-                              'bg-primary/15',
-                          )}
-                          data-cell-col={
-                            enableCellSelection && cell.column.columnDef.meta?.selectable !== false
-                              ? columnIndex
-                              : undefined
-                          }
-                          data-cell-row={
-                            enableCellSelection && cell.column.columnDef.meta?.selectable !== false
-                              ? row.index
-                              : undefined
-                          }
-                          style={{
-                            ...getCommonPinningStyles({ column: cell.column, withBorder: true }),
-                            ...widthStyle(cell.column, layout),
-                          }}
-                        >
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  </RowMenuIf>
-                </SortableItemIf>
-              ))
+              rows.map(renderRow)
             ) : (
               <TableRow>
                 <TableCell className="h-24 text-center" colSpan={table.getAllColumns().length}>
-                  No results.
+                  {emptyText}
                 </TableCell>
               </TableRow>
             )}
@@ -255,7 +251,7 @@ export const DataTable = <TData extends RowData>({
         )}
       </div>
       <div className={cn('flex flex-col gap-2.5', fill && 'shrink-0')}>
-        {enablePagination === true && (
+        {showPagination ? (
           <DataTablePagination
             enableSelection={enableSelection}
             status={
@@ -265,7 +261,7 @@ export const DataTable = <TData extends RowData>({
             }
             table={table}
           />
-        )}
+        ) : null}
         {actionBar !== undefined && hasSelectedRows ? actionBar : null}
       </div>
     </div>

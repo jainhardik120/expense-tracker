@@ -156,3 +156,23 @@ test('projects bills no further than next month', () => {
   expect(octoberBills[0].status).toBe('upcoming');
   expect(novemberBills).toStrictEqual([]);
 });
+
+test('treats less than a rupee left on a bill as paid', () => {
+  const [bill] = billsFor(
+    [card],
+    [
+      {
+        accountId: card.accountId,
+        createdAt: new Date('2026-09-10T10:00:00.000Z'),
+        balanceDelta: -1_000.06,
+      },
+      {
+        accountId: card.accountId,
+        createdAt: new Date('2026-09-15T10:00:00.000Z'),
+        balanceDelta: 1_000,
+      },
+    ],
+  );
+
+  expect(bill.status).toBe('paid');
+});

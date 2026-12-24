@@ -5,6 +5,7 @@ import { Download, RefreshCw } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/server/react';
 import { MS_PER_MINUTE } from '@/types';
@@ -86,7 +87,7 @@ export const ReportPanel = ({ boundaries }: { boundaries: Boundary[] }) => {
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-end">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">From:</span>
+          <Label htmlFor="panel-from">From:</Label>
           <BoundarySelect
             id="panel-from"
             options={options.slice(0, -1)}
@@ -99,7 +100,7 @@ export const ReportPanel = ({ boundaries }: { boundaries: Boundary[] }) => {
           />
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">To:</span>
+          <Label htmlFor="panel-to">To:</Label>
           <BoundarySelect
             id="panel-to"
             options={options.slice(1)}

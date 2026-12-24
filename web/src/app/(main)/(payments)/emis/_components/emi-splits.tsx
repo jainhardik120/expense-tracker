@@ -2,13 +2,12 @@
 
 import { useState } from 'react';
 
-import { Trash } from 'lucide-react';
 import { toast } from 'sonner';
 import { type z } from 'zod';
 
 import DynamicForm from '@/components/dynamic-form/dynamic-form';
 import { type FormField } from '@/components/dynamic-form/dynamic-form-fields';
-import { Button } from '@/components/ui/button';
+import { SplitRow } from '@/components/split-row';
 import {
   Dialog,
   DialogContent,
@@ -136,28 +135,17 @@ export const EmiSplitsDialog = ({
           </div>
 
           {splits.length > 0 && (
-            <div className="space-y-2">
-              <h4 className="text-sm font-medium">Existing Splits</h4>
+            <div className="divide-y">
+              <h4 className="pb-2 text-sm font-medium">Existing Splits</h4>
               {splits.map((split, index) => {
                 const friend = friends.find((f) => f.id === split.friendId);
                 const splitKey = `split-${split.friendId}-${split.percentage}-${String(index)}`;
                 return (
-                  <div key={splitKey} className="rounded-lg border p-3">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-sm font-medium">
-                        {friend?.name ?? 'Unknown Friend'}
-                      </span>
-                      <Button
-                        className="size-6"
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => {
-                          void handleDeleteSplit(index);
-                        }}
-                      >
-                        <Trash className="size-4" />
-                      </Button>
-                    </div>
+                  <SplitRow
+                    key={splitKey}
+                    friendName={friend?.name ?? 'Unknown Friend'}
+                    onDelete={() => handleDeleteSplit(index)}
+                  >
                     <DynamicForm
                       className="grid-cols-2 items-end"
                       defaultValues={{
@@ -169,11 +157,11 @@ export const EmiSplitsDialog = ({
                       showSubmitButton
                       submitButtonDisabled={updateSplitMutation.isPending}
                       submitButtonText="Update"
-                      onSubmit={(values) => {
-                        void handleUpdateSplit(index, values);
+                      onSubmit={async (values) => {
+                        await handleUpdateSplit(index, values);
                       }}
                     />
-                  </div>
+                  </SplitRow>
                 );
               })}
             </div>
@@ -192,8 +180,8 @@ export const EmiSplitsDialog = ({
               showSubmitButton
               submitButtonDisabled={addSplitMutation.isPending || friends.length === 0}
               submitButtonText="Add Split"
-              onSubmit={(values) => {
-                void handleAddSplit(values);
+              onSubmit={async (values) => {
+                await handleAddSplit(values);
               }}
             />
           </div>

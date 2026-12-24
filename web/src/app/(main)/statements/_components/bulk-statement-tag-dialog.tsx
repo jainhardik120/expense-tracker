@@ -49,8 +49,9 @@ export const BulkStatementTagDialog = ({
   return (
     <MutationModal
       button={
-        <DataTableActionBarAction disabled={taggable.length === 0} size="icon">
+        <DataTableActionBarAction disabled={taggable.length === 0}>
           <Tag />
+          Tag
         </DataTableActionBarAction>
       }
       customDescription={<p>{description}</p>}

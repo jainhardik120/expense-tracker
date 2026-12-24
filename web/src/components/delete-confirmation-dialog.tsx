@@ -23,6 +23,7 @@ type DeleteConfirmationDialogProps<T, MutationResult> = {
   mutationInput: T;
   children?: React.ReactNode;
   dialog?: DialogControl;
+  item?: string;
   title?: string;
   description?: string;
   actionLabel?: string;
@@ -37,14 +38,15 @@ const DeleteConfirmationDialog = <T, MutationResult>({
   mutationInput,
   children,
   dialog,
-  title = 'Are you absolutely sure?',
-  description = 'This action cannot be undone. This will permanently delete the selected item.',
+  item = 'this',
+  title = `Delete ${item}?`,
+  description = 'This cannot be undone.',
   actionLabel = 'Delete',
-  pendingLabel = 'Deleting...',
+  pendingLabel = 'Deleting…',
   onCancel,
   mutation,
   refresh,
-  successToast = () => 'Deleted successfully',
+  successToast = () => 'Deleted',
 }: DeleteConfirmationDialogProps<T, MutationResult>) => {
   const [localOpen, setLocalOpen] = useState(false);
   const open = dialog?.open ?? localOpen;
@@ -69,7 +71,8 @@ const DeleteConfirmationDialog = <T, MutationResult>({
           </AlertDialogCancel>
           <AlertDialogAction
             disabled={mutation.isPending}
-            onClick={() => {
+            onClick={(event) => {
+              event.preventDefault();
               mutation
                 .mutateAsync(mutationInput)
                 .then((result) => {
@@ -78,7 +81,6 @@ const DeleteConfirmationDialog = <T, MutationResult>({
                   return refresh?.();
                 })
                 .catch((err) => {
-                  setOpen(false);
                   toast.error(errorMessage(err));
                 });
             }}

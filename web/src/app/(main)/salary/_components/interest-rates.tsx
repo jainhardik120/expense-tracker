@@ -61,6 +61,7 @@ const createRateColumns = (
     cell: ({ row }) => (
       <div className="flex justify-end">
         <DeleteConfirmationDialog
+          item="this interest rate"
           mutation={deleteRate}
           mutationInput={{ id: row.original.id }}
           refresh={onSaved}

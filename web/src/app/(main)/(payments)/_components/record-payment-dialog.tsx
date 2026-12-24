@@ -15,7 +15,7 @@ import { Label } from '@/components/ui/label';
 import { formatCurrency } from '@/lib/format';
 import { cn, errorMessage } from '@/lib/utils';
 import { api } from '@/server/react';
-import { createStatementSchema } from '@/types';
+import { type createStatementSchema, statementFormSchema } from '@/types';
 
 import { statementFormFields } from '../../statements/_components/statement-forms';
 
@@ -161,9 +161,10 @@ const StatementStep = ({
         ...(amount === null ? {} : { amount: asInput(amount) }),
       }}
       fields={statementFormFields(accounts, friends, categories)}
-      schema={createStatementSchema}
+      schema={statementFormSchema}
       showSubmitButton
       submitButtonText="Record payment"
+      submittingText="Saving…"
       onSubmit={onRecord}
     />
   );

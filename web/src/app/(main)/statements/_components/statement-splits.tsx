@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { SquareSlash, Trash } from 'lucide-react';
+import { SquareSlash } from 'lucide-react';
 import { toast } from 'sonner';
 import { type z } from 'zod';
 
@@ -10,7 +10,7 @@ import { DataTableActionBarAction } from '@/components/data-table/data-table-act
 import DynamicForm from '@/components/dynamic-form/dynamic-form';
 import { type FormField } from '@/components/dynamic-form/dynamic-form-fields';
 import MutationModal from '@/components/mutation-modal';
-import { Button } from '@/components/ui/button';
+import { SplitRow } from '@/components/split-row';
 import {
   Dialog,
   DialogContent,
@@ -41,7 +41,7 @@ const createAmountSplitFields = (
   },
   {
     name: 'friendId',
-    label: 'Friend ID',
+    label: 'Friend',
     type: 'select',
     placeholder: 'Select Friend',
     options: friends.map((friend) => ({
@@ -62,7 +62,7 @@ const createPercentageSplitFields = (
   },
   {
     name: 'friendId',
-    label: 'Friend ID',
+    label: 'Friend',
     type: 'select',
     placeholder: 'Select Friend',
     options: friends.map((friend) => ({
@@ -151,29 +151,16 @@ export const StatementSplitsDialog = ({
             </p>
           </div>
           {splits.length > 0 && (
-            <div className="space-y-2">
-              <h4 className="text-sm font-medium">Existing Splits</h4>
+            <div className="divide-y">
+              <h4 className="pb-2 text-sm font-medium">Existing Splits</h4>
               {splits.map((split) => {
                 const friend = friends.find((f) => f.id === split.friendId);
                 return (
-                  <div key={split.id} className="rounded-lg border p-3">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-sm font-medium">
-                        {friend?.name ?? 'Unknown Friend'}
-                      </span>
-                      <Button
-                        aria-label="Delete split"
-                        className="size-6"
-                        disabled={deleteSplitMutation.isPending}
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => {
-                          void handleDeleteSplit(split.id);
-                        }}
-                      >
-                        <Trash className="size-4" />
-                      </Button>
-                    </div>
+                  <SplitRow
+                    key={split.id}
+                    friendName={friend?.name ?? 'Unknown Friend'}
+                    onDelete={() => handleDeleteSplit(split.id)}
+                  >
                     <DynamicForm
                       className="w-full grid-cols-2 items-end"
                       defaultValues={{
@@ -185,11 +172,11 @@ export const StatementSplitsDialog = ({
                       showSubmitButton
                       submitButtonDisabled={updateSplitMutation.isPending}
                       submitButtonText="Update"
-                      onSubmit={(values) => {
-                        void handleUpdateSplit(split.id, values);
+                      onSubmit={async (values) => {
+                        await handleUpdateSplit(split.id, values);
                       }}
                     />
-                  </div>
+                  </SplitRow>
                 );
               })}
             </div>
@@ -208,8 +195,8 @@ export const StatementSplitsDialog = ({
               showSubmitButton
               submitButtonDisabled={createSplitMutation.isPending}
               submitButtonText="Add Split"
-              onSubmit={(values) => {
-                void handleAddSplit(values);
+              onSubmit={async (values) => {
+                await handleAddSplit(values);
               }}
             />
           </div>
@@ -251,8 +238,9 @@ export const BulkStatementSplitsDialog = ({
   return (
     <MutationModal
       button={
-        <DataTableActionBarAction disabled={!bulkSplitConditions.allowed} size="icon">
+        <DataTableActionBarAction disabled={!bulkSplitConditions.allowed}>
           <SquareSlash />
+          Split
         </DataTableActionBarAction>
       }
       customDescription={

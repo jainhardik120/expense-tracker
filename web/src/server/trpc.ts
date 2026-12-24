@@ -15,6 +15,16 @@ import logger from '@/lib/logger';
 import type { FetchCreateContextFnOptions } from '@trpc/server/adapters/fetch';
 import type { OpenApiMeta } from 'trpc-to-openapi';
 
+const FAILED_QUERY_PREFIX = 'Failed query';
+const HIDDEN_ERROR_MESSAGE = 'Something went wrong on our side. Try again.';
+
+export const publicErrorMessage = (message: string, cause: unknown): string => {
+  if (cause instanceof ZodError) {
+    return cause.issues.map((issue) => issue.message).join('. ');
+  }
+  return message.startsWith(FAILED_QUERY_PREFIX) ? HIDDEN_ERROR_MESSAGE : message;
+};
+
 const t = initTRPC
   .meta<OpenApiMeta>()
   .context<() => Context>()
@@ -22,6 +32,7 @@ const t = initTRPC
     transformer: superjson,
     errorFormatter: ({ shape, error }) => ({
       ...shape,
+      message: publicErrorMessage(error.message, error.cause),
       data: {
         ...shape.data,
         zodError: error.cause instanceof ZodError ? treeifyError(error.cause) : null,

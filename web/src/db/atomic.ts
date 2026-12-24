@@ -15,7 +15,7 @@ type Rows<T> = T extends PromiseLike<infer R> ? R : never;
 
 export type Queue = <T extends Query>(write: T) => { rows: () => Rows<T> };
 
-const messagesOf = (error: unknown): string =>
+export const messagesOf = (error: unknown): string =>
   error instanceof Error ? `${error.message} ${messagesOf(error.cause)}` : '';
 
 const claimVersion = (db: Database, userId: string, seen: number) =>

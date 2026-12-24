@@ -89,15 +89,15 @@ export const EditableCell = ({
         <button
           className={cn(
             CELL_SURFACE,
-            'rounded-none opacity-0 transition-none',
-            'hover:outline-border hover:opacity-100 hover:outline-1 hover:-outline-offset-1',
-            'focus:outline-primary focus:opacity-100 focus:outline-2 focus:-outline-offset-2',
+            'bg-primary/5 cursor-text rounded-none transition-none',
+            'hover:bg-primary/10 hover:outline-border hover:outline-1 hover:-outline-offset-1',
+            'focus-visible:outline-primary focus-visible:outline-2 focus-visible:-outline-offset-2',
           )}
           data-col={columnId}
           data-editable-cell=""
           data-row={rowIndex}
           type="button"
-          onDoubleClick={() => {
+          onClick={() => {
             setSeed(null);
             setIsOpen(true);
           }}
@@ -380,7 +380,13 @@ export const TagsEditor = ({
 
 export const ReorderHandle = () => (
   <SortableItemHandle asChild>
-    <Button className="size-8" size="icon" variant="ghost">
+    <Button
+      aria-label="Drag to change when this happened"
+      className="size-8"
+      size="icon"
+      title="Drag to change when this happened"
+      variant="ghost"
+    >
       <GripVertical className="size-4" />
     </Button>
   </SortableItemHandle>

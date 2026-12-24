@@ -60,6 +60,8 @@ const getBillingDayEndForMonth = (
   );
 };
 
+const SMALLEST_UNPAID_BILL = 1;
+
 export const getCardBillsInRange = (
   cards: PeriodCardBillingInput[],
   activities: CreditCardActivity[],
@@ -132,7 +134,7 @@ export const getCardBillsInRange = (
         dueDate,
         billedAmount,
         remainingAmount,
-        status: remainingAmount <= 0 ? 'paid' : 'missed',
+        status: remainingAmount < SMALLEST_UNPAID_BILL ? 'paid' : 'missed',
       });
     }
   }

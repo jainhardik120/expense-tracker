@@ -18,13 +18,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { CATEGORICAL_PALETTE } from '@/lib/chart-palette';
 import { cn } from '@/lib/utils';
 
 const DEFAULT_SPACER_HEIGHT = 8;
 
 type Props<T> = { props: T; children?: ReactNode };
-
-const FALLBACK_PALETTE = ['#ec003f', '#2563eb', '#f59e0b', '#7c3aed', '#059669', '#0891b2'];
 
 const HEADING_CLASS: Record<string, string> = {
   h1: 'text-2xl font-bold',
@@ -45,7 +44,7 @@ const TONE_CLASS: Record<string, string> = {
   danger: 'text-destructive',
   success: 'text-emerald-600 dark:text-emerald-400',
   warning: 'text-amber-600 dark:text-amber-400',
-  accent: 'text-primary',
+  accent: 'text-blue-600 dark:text-blue-400',
 };
 const toneClass = (tone?: string | null) => TONE_CLASS[tone ?? ''] ?? '';
 
@@ -264,7 +263,7 @@ export const reportViewComponents = {
     }
     const colored = props.series.map((point, index) => ({
       ...point,
-      fill: FALLBACK_PALETTE[index % FALLBACK_PALETTE.length],
+      fill: CATEGORICAL_PALETTE[index % CATEGORICAL_PALETTE.length],
       href: props.links?.[index] ?? null,
     }));
     return (
@@ -329,7 +328,7 @@ export const reportViewComponents = {
         <ChartContainer className="max-h-[240px] w-full" config={{}}>
           <ReBarChart data={props.series}>
             <XAxis axisLine={false} dataKey="label" fontSize={11} tickLine={false} />
-            <Bar dataKey="value" fill={FALLBACK_PALETTE[0]} radius={4} />
+            <Bar dataKey="value" fill={CATEGORICAL_PALETTE[0]} radius={4} />
           </ReBarChart>
         </ChartContainer>
       </div>
@@ -341,7 +340,7 @@ export const reportViewComponents = {
     <ChartContainer className="max-h-[240px] w-full" config={{}}>
       <ReBarChart data={props.series}>
         <XAxis axisLine={false} dataKey="label" fontSize={11} tickLine={false} />
-        <Bar dataKey="value" fill={FALLBACK_PALETTE[1]} radius={4} />
+        <Bar dataKey="value" fill={CATEGORICAL_PALETTE[1]} radius={4} />
       </ReBarChart>
     </ChartContainer>
   ),

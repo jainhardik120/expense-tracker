@@ -172,11 +172,16 @@ const UnlinkContent = ({
         <div className="text-muted-foreground text-sm capitalize">{type}</div>
       </div>
       <DeleteConfirmationDialog
+        actionLabel="Unlink"
+        description="The statement itself stays in your ledger."
         mutation={mutation}
         mutationInput={{
           statementId: statement.id,
         }}
+        pendingLabel="Unlinking…"
         refresh={onSuccess}
+        successToast={() => 'Unlinked'}
+        title="Unlink this statement?"
       >
         <Button variant="outline">Unlink</Button>
       </DeleteConfirmationDialog>

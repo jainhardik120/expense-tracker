@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 const CONTACT_EMAIL = 'jainhardik120@gmail.com';
 
 export const metadata: Metadata = {
-  title: 'Delete Account | Expense Tracker',
+  title: 'Delete Account',
   description: 'Instructions for requesting account deletion for Expense Tracker.',
 };
 

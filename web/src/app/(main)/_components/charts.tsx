@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from 'recharts';
 
 import LineChart from '@/components/line-chart';
-import PieChart from '@/components/pie-chart';
+import MultiColorPieChart from '@/components/multi-color-pie-chart';
 import { useTimezone } from '@/components/time-zone-setter';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChartContainer } from '@/components/ui/chart';
@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { CATEGORICAL_PALETTE, OTHER_SLICE_COLOR } from '@/lib/chart-palette';
 import { ALL_EXPENSES, writeChartScopeCookie } from '@/lib/chart-scope';
 import { formatTruncatedDate, formatTruncatedPeriodSpan, periodStartsBetween } from '@/lib/date';
 import { formatCurrency } from '@/lib/format';
@@ -29,6 +30,20 @@ import type {
   DateRange,
   DateTruncUnit,
 } from '@/types';
+
+const categoryColours = (categories: string[]) =>
+  new Map(
+    categories
+      .toSorted((a, b) => a.localeCompare(b))
+      .map((category, index) => [
+        category,
+        CATEGORICAL_PALETTE[index % CATEGORICAL_PALETTE.length],
+      ]),
+  );
+
+const BALANCE_COLOR = '#2563eb';
+const MONEY_IN_COLOR = '#059669';
+const MONEY_OUT_COLOR = '#f59e0b';
 
 const PERIOD_SPAN_KEY = 'periodSpan';
 
@@ -116,15 +131,18 @@ export const ExpensesLineChart = ({
     });
   };
 
+  const colours = useMemo(() => categoryColours(allCategories), [allCategories]);
+
   const categoryWiseDataLabels = useMemo(() => {
-    const labels: Record<string, { label: string }> = {};
+    const labels: Record<string, { label: string; color: string }> = {};
     for (const category of selectedCategories) {
       labels[category] = {
         label: category,
+        color: colours.get(category) ?? OTHER_SLICE_COLOR,
       };
     }
     return labels;
-  }, [selectedCategories]);
+  }, [selectedCategories, colours]);
 
   const series = useMemo(() => {
     const byPeriod = new Map(data.map((row) => [row.date.getTime(), row]));
@@ -168,7 +186,7 @@ export const ExpensesLineChart = ({
     }
     return {
       ...categoryWiseDataLabels,
-      total: { label: 'Total' },
+      total: { label: 'Total', color: 'var(--foreground)' },
     };
   }, [categoryWiseDataLabels, selectedCategories.size]);
 
@@ -200,7 +218,7 @@ export const ExpensesLineChart = ({
               router.refresh();
             }}
           >
-            <SelectTrigger className="mt-2 h-8 w-full" size="sm">
+            <SelectTrigger aria-label="Expenses to show" className="mt-2 h-8 w-full" size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -226,7 +244,7 @@ export const ExpensesLineChart = ({
               Select All Categories
             </Label>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
             {allCategories.map((category) => (
               <div key={category} className="flex items-center space-x-2">
                 <Checkbox
@@ -237,6 +255,10 @@ export const ExpensesLineChart = ({
                   }}
                 />
                 <Label className="cursor-pointer text-sm" htmlFor={`category-${category}`}>
+                  <span
+                    className="size-2.5 shrink-0 rounded-[2px]"
+                    style={{ backgroundColor: colours.get(category) }}
+                  />
                   {category}
                 </Label>
               </div>
@@ -269,6 +291,7 @@ export const CategoryExpensesPieChart = ({
   scope: { id: string; name: string } | null;
 }) => {
   const router = useRouter();
+  const colours = useMemo(() => categoryColours(data.map((entry) => entry.category)), [data]);
   return (
     <Card>
       <CardHeader>
@@ -276,16 +299,16 @@ export const CategoryExpensesPieChart = ({
         {scope === null ? null : <CardDescription>{scope.name} only</CardDescription>}
       </CardHeader>
       <CardContent className="flex h-full flex-col">
-        <PieChart
-          data={{
-            nameKey: 'category',
-            dataKey: 'amount',
-            data: data,
-          }}
-          innerRadius={0}
-          onClick={(data) => {
+        <MultiColorPieChart
+          formatValue={formatCurrency}
+          slices={data.map(({ category, amount }) => ({
+            label: category,
+            value: amount,
+            color: colours.get(category),
+          }))}
+          onSelect={(category) => {
             const query = new URLSearchParams({
-              category: data.category,
+              category,
               date: `${String(range.start.getTime())},${String(range.end.getTime())}`,
               ...(scope === null ? {} : { line: scope.id }),
             });
@@ -304,8 +327,6 @@ type SummaryData = {
 };
 
 const constructOverlayBarData = (data: SummaryData) => {
-  const CHART_COLORS_COUNT = 5;
-
   const rawData = [
     {
       label: 'My Starting Balance',
@@ -313,11 +334,13 @@ const constructOverlayBarData = (data: SummaryData) => {
         data.aggregatedAccountsSummaryData.startingBalance -
         data.aggregatedFriendsSummaryData.startingBalance,
       name: 'my-starting-balance',
+      isBalance: true,
     },
     {
       label: 'Friend Starting Balance',
       change: data.aggregatedFriendsSummaryData.startingBalance,
       name: 'friend-starting-balance',
+      isBalance: true,
     },
     {
       label: 'Outside Transactions',
@@ -345,6 +368,7 @@ const constructOverlayBarData = (data: SummaryData) => {
       change: data.aggregatedFriendsSummaryData.finalBalance,
       changeDirection: true,
       name: 'friend-balance',
+      isBalance: true,
     },
     {
       label: 'My Balance',
@@ -353,12 +377,13 @@ const constructOverlayBarData = (data: SummaryData) => {
         data.aggregatedFriendsSummaryData.finalBalance,
       changeDirection: true,
       name: 'my-balance',
+      isBalance: true,
     },
   ];
 
   let start = 0;
-  return rawData.map((d, index) => {
-    const colorIndex = (index % CHART_COLORS_COUNT) + 1;
+  return rawData.map((d) => {
+    const flowColor = d.change < 0 ? MONEY_OUT_COLOR : MONEY_IN_COLOR;
 
     const a = start;
     if (d.changeDirection === true) {
@@ -371,7 +396,7 @@ const constructOverlayBarData = (data: SummaryData) => {
       label: d.label,
       name: d.name,
       value: formatCurrency(d.change),
-      color: `var(--chart-${colorIndex})`,
+      color: d.isBalance === true ? BALANCE_COLOR : flowColor,
       range: [Math.min(a, b), Math.max(a, b)],
     };
   });

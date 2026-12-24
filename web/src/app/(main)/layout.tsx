@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { CookiesProvider } from 'next-client-cookies/server';
 
 import { AppSidebar } from '@/components/app-sidebar';
+import { PageHeading } from '@/components/page-heading';
 import ThemeToggle from '@/components/theme-toggle';
 import TimeZoneSetter from '@/components/time-zone-setter';
 import { Separator } from '@/components/ui/separator';
@@ -36,7 +37,7 @@ export default async function Layout({ children }: Readonly<{ children: React.Re
             <SidebarTrigger className="-ml-1" />
             <Separator className="mr-2 data-[orientation=vertical]:h-4" orientation="vertical" />
             <div className="flex w-full items-center justify-between gap-2">
-              <h1 className="text-lg font-bold">Expense Tracker</h1>
+              <PageHeading />
               <div className="flex items-center gap-2">
                 <AdminSession session={session} />
                 <ThemeToggle />

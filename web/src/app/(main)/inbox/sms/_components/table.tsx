@@ -108,7 +108,7 @@ export default function SmsNotificationsTable({
   }
 
   return (
-    <DataTable getItemValue={(item) => item.id} table={table}>
+    <DataTable emptyText="Nothing waiting." getItemValue={(item) => item.id} table={table}>
       <DataTableToolbar table={table}>{modeButton}</DataTableToolbar>
     </DataTable>
   );

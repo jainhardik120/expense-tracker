@@ -77,6 +77,7 @@ const DeleteImport = ({ row }: { row: Imports[number] }) => {
           ? 'The import record is removed. Rows it added or corrected stay in your ledger.'
           : 'The import is removed. Nothing in your ledger changes.'
       }
+      item="this import"
       mutation={mutation}
       mutationInput={{ id: row.id }}
       refresh={router.refresh}

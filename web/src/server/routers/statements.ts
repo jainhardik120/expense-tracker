@@ -1,8 +1,9 @@
+import { TRPCError } from '@trpc/server';
 import { and, eq, inArray, not } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { atomic } from '@/db/atomic';
-import { expandList, listAppend, listOverlaps } from '@/db/dialect';
+import { expandList, listAppend, listOverlaps, runTogether } from '@/db/dialect';
 import { insertAll } from '@/db/insert-all';
 import {
   salaryPayments,
@@ -16,6 +17,7 @@ import { buildQueryConditions } from '@/server/helpers';
 import { assertOwnsAccountsAndFriends } from '@/server/helpers/account';
 import {
   asOptionalId,
+  assertValidStatement,
   getMergedStatements,
   getRowsCount,
   getStatementTimeline,
@@ -33,10 +35,17 @@ import {
   dateSchema,
   ONE_HUNDRED_PERCENTAGE,
   parseStatementSort,
+  SAME_ACCOUNT_MESSAGE,
   statementParserSchema,
   statementsResponseSchema,
   updateStatementTaxableIncomeSchema,
 } from '@/types';
+
+const assertDifferentAccounts = (transfer: { fromAccountId: string; toAccountId: string }) => {
+  if (transfer.fromAccountId === transfer.toAccountId) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: SAME_ACCOUNT_MESSAGE });
+  }
+};
 
 export const statementsRouter = createTRPCRouter({
   getCategories: protectedProcedure
@@ -184,6 +193,7 @@ export const statementsRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const accountId = asOptionalId(input.accountId);
       const friendId = asOptionalId(input.friendId);
+      assertValidStatement({ ...input, accountId, friendId });
       await assertOwnsAccountsAndFriends(ctx.db, ctx.user.id, {
         accountIds: [accountId],
         friendIds: [friendId],
@@ -221,6 +231,7 @@ export const statementsRouter = createTRPCRouter({
       }
       const accountId = asOptionalId(fields.accountId);
       const friendId = asOptionalId(fields.friendId);
+      assertValidStatement({ ...fields, accountId, friendId });
       await assertOwnsAccountsAndFriends(ctx.db, ctx.user.id, {
         accountIds: [accountId],
         friendIds: [friendId],
@@ -312,6 +323,7 @@ export const statementsRouter = createTRPCRouter({
     .input(createSelfTransferSchema)
     .output(z.array(z.object({ id: z.string() })))
     .mutation(async ({ ctx, input }) => {
+      assertDifferentAccounts(input);
       await assertOwnsAccountsAndFriends(ctx.db, ctx.user.id, {
         accountIds: [input.fromAccountId, input.toAccountId],
       });
@@ -334,6 +346,7 @@ export const statementsRouter = createTRPCRouter({
     .output(z.array(z.object({ id: z.string() })))
     .mutation(async ({ ctx, input }) => {
       const { id, ...fields } = input;
+      assertDifferentAccounts(fields);
       await assertOwnsAccountsAndFriends(ctx.db, ctx.user.id, {
         accountIds: [fields.fromAccountId, fields.toAccountId],
       });
@@ -413,6 +426,34 @@ export const statementsRouter = createTRPCRouter({
         )
         .returning({ id: statements.id });
       return { tagged: updated.length };
+    }),
+
+  deleteBulkStatements: protectedProcedure
+    .input(
+      z.object({
+        statementIds: z.array(z.string()),
+        selfTransferIds: z.array(z.string()),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const [removedStatements, removedTransfers] = await runTogether(ctx.db, [
+        ctx.db
+          .delete(statements)
+          .where(
+            and(eq(statements.userId, ctx.user.id), inArray(statements.id, input.statementIds)),
+          )
+          .returning({ id: statements.id }),
+        ctx.db
+          .delete(selfTransferStatements)
+          .where(
+            and(
+              eq(selfTransferStatements.userId, ctx.user.id),
+              inArray(selfTransferStatements.id, input.selfTransferIds),
+            ),
+          )
+          .returning({ id: selfTransferStatements.id }),
+      ]);
+      return { deleted: removedStatements.length + removedTransfers.length };
     }),
 
   createBulkStatementSplits: protectedProcedure

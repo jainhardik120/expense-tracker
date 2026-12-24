@@ -33,6 +33,8 @@ const redirectToStoredPageSize = async (raw: SearchParams) => {
   redirect(`/statements?${params.toString()}`);
 };
 
+export const metadata = { title: 'Statements' };
+
 export default async function Page({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParams> }>) {

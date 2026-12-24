@@ -178,7 +178,7 @@ export const RecurringPaymentDetailsDialog = ({
               </div>
               <div>
                 <p className="text-muted-foreground text-sm">Status</p>
-                <Badge variant={data.isActive ? 'default' : 'secondary'}>
+                <Badge variant={data.isActive ? 'success' : 'secondary'}>
                   {data.isActive ? 'Active' : 'Inactive'}
                 </Badge>
               </div>

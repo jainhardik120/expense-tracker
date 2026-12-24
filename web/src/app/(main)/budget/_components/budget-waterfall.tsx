@@ -169,7 +169,11 @@ const waterfallColumns = ({
             start={statementRange.start}
           />
           <EditLine budgetYearId={budgetYearId} line={row.original.line} />
-          <DeleteLine budgetYearId={budgetYearId} id={row.original.lineId} />
+          <DeleteLine
+            budgetYearId={budgetYearId}
+            id={row.original.lineId}
+            name={row.original.name}
+          />
         </RowActions>
       ),
       enableSorting: false,

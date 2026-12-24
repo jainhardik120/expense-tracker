@@ -27,6 +27,14 @@ const frequencyLabels: Record<string, string> = {
   yearly: 'Yearly',
 };
 
+const frequencyUnits: Record<string, string> = {
+  daily: 'days',
+  weekly: 'weeks',
+  monthly: 'months',
+  quarterly: 'quarters',
+  yearly: 'years',
+};
+
 const isActive = (payment: RecurringPayment): boolean => {
   if (payment.endDate === null) {
     return true;
@@ -75,7 +83,7 @@ export const createRecurringPaymentColumns = (
       if (multiplier === 1) {
         return freqLabel;
       }
-      return `Every ${multiplier} ${freqLabel.toLowerCase()}`;
+      return `Every ${multiplier} ${frequencyUnits[row.original.frequency] ?? freqLabel.toLowerCase()}`;
     },
   },
   {
@@ -103,7 +111,7 @@ export const createRecurringPaymentColumns = (
       return (
         <div>
           <span className="flex items-center gap-2">
-            <Badge variant={active ? 'default' : 'secondary'}>
+            <Badge variant={active ? 'success' : 'secondary'}>
               {active ? 'Active' : 'Inactive'}
             </Badge>
             {missedDates.length === 0 ? null : (
@@ -139,6 +147,7 @@ export const createRecurringPaymentColumns = (
             trigger={<RowActionTrigger icon={SquarePen} label="Edit" />}
           />
           <DeleteConfirmationDialog
+            item={row.original.name}
             mutation={deleteMutation}
             mutationInput={{ id: row.original.id }}
             refresh={() => {

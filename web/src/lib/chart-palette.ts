@@ -1,5 +1,4 @@
 export const CATEGORICAL_PALETTE = [
-  '#ec003f',
   '#2563eb',
   '#f59e0b',
   '#7c3aed',
@@ -15,6 +14,7 @@ export const CATEGORICAL_PALETTE = [
   '#0284c7',
   '#92400e',
   '#475569',
+  '#ec003f',
 ];
 
 export const OTHER_SLICE_COLOR = '#a1a1aa';

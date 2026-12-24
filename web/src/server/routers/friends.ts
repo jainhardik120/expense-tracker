@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { friendsProfiles } from '@/db/schema';
 import { getFriends } from '@/server/helpers/account';
+import { explainIfStillUsed } from '@/server/helpers/still-used';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import { createFriendSchema } from '@/types';
 
@@ -40,9 +41,12 @@ export const friendsRouter = createTRPCRouter({
   deleteFriend: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) => {
-      return ctx.db
-        .delete(friendsProfiles)
-        .where(and(eq(friendsProfiles.id, input.id), eq(friendsProfiles.userId, ctx.user.id)));
+      return explainIfStillUsed(
+        ctx.db
+          .delete(friendsProfiles)
+          .where(and(eq(friendsProfiles.id, input.id), eq(friendsProfiles.userId, ctx.user.id))),
+        'friend',
+      );
     }),
   updateFriend: protectedProcedure
     .input(

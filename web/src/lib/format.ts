@@ -23,6 +23,12 @@ export const DATE_FORMAT = {
   dateTime: 'dd MMM yyyy, hh:mm a',
 } as const;
 
+const MS_PER_DAY = 86_400_000;
+
+export const isBeginningOfTime = (date: Date | string) => new Date(date).getTime() <= MS_PER_DAY;
+
+export const BEGINNING_LABEL = 'Beginning';
+
 export const formatCurrency = (amount: number | string, currency: string = 'INR') => {
   const locale = currency === 'USD' ? 'en-US' : 'en-IN';
   const key = `${locale}|${currency}`;

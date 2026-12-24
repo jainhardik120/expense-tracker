@@ -7,6 +7,8 @@ import Table from './_components/table';
 
 const loader = createLoader(pageParser);
 
+export const metadata = { title: 'Users' };
+
 export default async function Page({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParams> }>) {

@@ -1,5 +1,7 @@
 import { toZonedTime } from 'date-fns-tz';
 
+import { EXPENSE_AMOUNT_MESSAGE } from '@/types';
+
 export const BULK_IMPORT_KINDS = ['expense', 'outside_transaction', 'friend_transaction'] as const;
 
 export type BulkImportKind = (typeof BULK_IMPORT_KINDS)[number];
@@ -119,6 +121,9 @@ export const getFieldsProblem = (row: BulkImportFields): string | null => {
   }
   if (!Number.isFinite(row.amount) || row.amount === 0) {
     return 'Amount is required';
+  }
+  if (row.statementKind === 'expense' && row.amount < 0) {
+    return EXPENSE_AMOUNT_MESSAGE;
   }
   if (row.category.trim() === '') {
     return 'Category is required';

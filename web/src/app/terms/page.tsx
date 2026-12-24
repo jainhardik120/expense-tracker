@@ -7,7 +7,7 @@ import type { Metadata } from 'next';
 const CONTACT_EMAIL = 'jainhardik120@gmail.com';
 
 export const metadata: Metadata = {
-  title: 'Terms of Service | Expense Tracker',
+  title: 'Terms of Service',
   description: 'Terms of service for the Expense Tracker Android app and web app.',
 };
 

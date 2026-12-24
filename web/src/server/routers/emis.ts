@@ -1,4 +1,5 @@
-import { endOfMonth, parse } from 'date-fns';
+import { endOfMonth, format, parse } from 'date-fns';
+import { toZonedTime } from 'date-fns-tz';
 import { and, desc, eq, gte, inArray, lt, or, sql, sum } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -453,6 +454,13 @@ export const emisRouter = createTRPCRouter({
         futurePayments.push(...cardFuturePayments);
       }
       const paymentsByMonth = groupPaymentsByMonth(futurePayments);
+      const thisMonth = format(toZonedTime(new Date(), timezone), 'yyyy-MM');
+      const upcomingByMonth = groupPaymentsByMonth([
+        ...currentMonthPayments
+          .map((payment) => ({ ...payment, month: format(payment.date, 'yyyy-MM') }))
+          .filter((payment) => payment.month >= thisMonth),
+        ...futurePayments,
+      ]);
       const requestedHorizon = input?.uptoDate ?? monthEnd;
       const lastEmiMonth = Object.keys(paymentsByMonth)
         .sort((a, b) => a.localeCompare(b))
@@ -657,6 +665,7 @@ export const emisRouter = createTRPCRouter({
         cardDetails,
         currentMonthPayments,
         paymentsByMonth,
+        upcomingByMonth,
         recurringPayments: activeRecurringPayments,
         recurringHorizon,
         periodEmiPayments: periodEmiPayments.map((payment) => ({

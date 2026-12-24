@@ -3,8 +3,7 @@
 import { useMemo } from 'react';
 
 import { DataTable } from '@/components/data-table/data-table';
-import { PAYMENT_STATUS_LABEL } from '@/components/payment-status-badge';
-import { Badge } from '@/components/ui/badge';
+import { PaymentStatusBadge } from '@/components/payment-status-badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useDataTable } from '@/hooks/use-data-table';
 import { useZonedFormat } from '@/hooks/use-zoned-format';
@@ -28,16 +27,6 @@ type PeriodPayment = {
 };
 
 const BALANCE_BUFFER_RATIO = 1.2;
-
-const STATUS_VARIANT: Record<PaymentStatus, 'default' | 'destructive' | 'secondary'> = {
-  paid: 'secondary',
-  missed: 'destructive',
-  upcoming: 'default',
-};
-
-const StatusBadge = ({ status }: { status: PaymentStatus }) => (
-  <Badge variant={STATUS_VARIANT[status]}>{PAYMENT_STATUS_LABEL[status]}</Badge>
-);
 
 type ZonedFormat = (date: Date, pattern: string) => string;
 
@@ -77,7 +66,7 @@ const createPeriodPaymentColumns = (zoned: ZonedFormat) => [
     id: 'status',
     header: 'Status',
     cell: ({ row }: { row: { original: PeriodPayment } }) => (
-      <StatusBadge status={row.original.status} />
+      <PaymentStatusBadge status={row.original.status} />
     ),
   },
 ];

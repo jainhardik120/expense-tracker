@@ -25,13 +25,21 @@ type CreditCardAccount = {
 const DeleteButton = ({
   mutation,
   id,
+  name,
   onRefresh,
 }: {
   mutation: ReturnType<typeof api.accounts.deleteAccount.useMutation>;
   id: string;
+  name: string;
   onRefresh: () => void;
 }) => (
-  <DeleteConfirmationDialog mutation={mutation} mutationInput={{ id }} refresh={onRefresh}>
+  <DeleteConfirmationDialog
+    description="This only works when no statements use it. It cannot be undone."
+    item={name}
+    mutation={mutation}
+    mutationInput={{ id }}
+    refresh={onRefresh}
+  >
     <RowActionTrigger destructive icon={Trash} label="Delete" />
   </DeleteConfirmationDialog>
 );
@@ -72,7 +80,12 @@ const AccountActions = ({
         refresh={onRefresh}
         trigger={<RowActionTrigger icon={SquarePen} label="Edit" />}
       />
-      <DeleteButton id={row.account.id} mutation={mutation} onRefresh={onRefresh} />
+      <DeleteButton
+        id={row.account.id}
+        mutation={mutation}
+        name={row.account.accountName}
+        onRefresh={onRefresh}
+      />
     </RowActions>
   );
 };
@@ -87,7 +100,12 @@ const FriendActions = ({ row, onRefresh }: { row: FriendSummary; onRefresh: () =
         refresh={onRefresh}
         trigger={<RowActionTrigger icon={SquarePen} label="Edit" />}
       />
-      <DeleteButton id={row.friend.id} mutation={mutation} onRefresh={onRefresh} />
+      <DeleteButton
+        id={row.friend.id}
+        mutation={mutation}
+        name={row.friend.name}
+        onRefresh={onRefresh}
+      />
     </RowActions>
   );
 };

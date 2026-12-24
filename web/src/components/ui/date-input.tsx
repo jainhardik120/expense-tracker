@@ -13,13 +13,22 @@ const DATE_FORMAT = 'dd-MM-yyyy';
 const toText = (date: Date | null) => (date === null ? '' : format(date, DATE_FORMAT));
 
 const DateInput = (props: {
+  id?: string;
+  'aria-label'?: string;
   date: Date | null;
   onChange: (date: Date) => void;
   onClear?: () => void;
 }) => {
   const canClear = props.onClear !== undefined && props.date !== null;
   const [open, setOpen] = useState(false);
-  const [dateString, setDateString] = useState(() => toText(props.date));
+  const dateText = toText(props.date);
+  const [dateString, setDateString] = useState(dateText);
+  const [syncedText, setSyncedText] = useState(dateText);
+
+  if (syncedText !== dateText) {
+    setSyncedText(dateText);
+    setDateString(dateText);
+  }
 
   const clear = () => {
     setDateString('');
@@ -53,7 +62,9 @@ const DateInput = (props: {
           <div className="pointer-events-none absolute inset-0" />
         </PopoverTrigger>
         <Input
+          aria-label={props['aria-label']}
           className={canClear ? 'w-full pr-16' : 'w-full pr-10'}
+          id={props.id}
           placeholder="dd-mm-yyyy"
           type="text"
           value={dateString}
@@ -72,6 +83,7 @@ const DateInput = (props: {
           </Button>
         ) : null}
         <Button
+          aria-label="Open calendar"
           className="absolute top-1/2 right-2 size-6 -translate-y-1/2 p-0"
           type="button"
           variant="ghost"

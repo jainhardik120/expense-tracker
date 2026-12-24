@@ -40,7 +40,7 @@ export type FormField<T extends FieldValues = FieldValues> = {
   min?: number;
   max?: number;
   step?: number;
-  render?: (field: ControllerRenderProps<T, Path<T>>) => ReactNode;
+  render?: (field: ControllerRenderProps<T, Path<T>>, id: string) => ReactNode;
   displayCondition?: ((values: T) => boolean) | boolean;
   valueWhenHidden?: PathValue<T, Path<T>>;
   clearable?: boolean;
@@ -127,6 +127,7 @@ const RenderedStringArrayInput = <T extends FieldValues = FieldValues>(props: Fi
         ))}
       </div>
       <Input
+        id={props.id}
         placeholder="Type and press Enter or comma to add"
         value={value}
         onBlur={handleBlur}
@@ -141,7 +142,7 @@ const RenderedStringArrayInput = <T extends FieldValues = FieldValues>(props: Fi
 };
 
 const RenderedTimeInput = <T extends FieldValues = FieldValues>(props: FieldProps<T>) => (
-  <Input placeholder={props.formField.placeholder} type="time" {...props.field} />
+  <Input placeholder={props.formField.placeholder} type="time" {...props.field} id={props.id} />
 );
 
 const RenderedDateInput = <T extends FieldValues = FieldValues>(props: FieldProps<T>) => {
@@ -149,6 +150,7 @@ const RenderedDateInput = <T extends FieldValues = FieldValues>(props: FieldProp
   return (
     <DateInput
       date={fieldDate}
+      id={props.id}
       onChange={(date) => {
         props.field.onChange(fieldDate === null ? date : withDatePart(fieldDate, date));
       }}
@@ -171,11 +173,13 @@ const RenderedDatetimeInput = <T extends FieldValues = FieldValues>(props: Field
     <div className="flex gap-4">
       <DateInput
         date={fieldDate}
+        id={props.id}
         onChange={(date) => {
           props.field.onChange(withDatePart(fieldDate, date));
         }}
       />
       <Input
+        aria-label="Time"
         className="bg-background appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
         step="1"
         type="time"
@@ -199,7 +203,7 @@ const RenderedCustomInput = <T extends FieldValues = FieldValues>(props: FieldPr
       {props.formField.render === undefined ? (
         <div>formField.render is undefined</div>
       ) : (
-        props.formField.render(props.field)
+        props.formField.render(props.field, props.id)
       )}
     </>
   );
@@ -228,7 +232,7 @@ const RenderedSelectInput = <T extends FieldValues = FieldValues>(props: FieldPr
 
   return (
     <Select key={key} value={props.field.value} onValueChange={props.field.onChange}>
-      <SelectTrigger className="w-full">
+      <SelectTrigger className="w-full" id={props.id}>
         <SelectValue placeholder={props.formField.placeholder} />
       </SelectTrigger>
       <SelectContent>
@@ -259,7 +263,7 @@ const RenderedSelectInput = <T extends FieldValues = FieldValues>(props: FieldPr
 };
 
 const RenderedColorInput = <T extends FieldValues = FieldValues>(props: FieldProps<T>) => (
-  <Input type="color" {...props.field} />
+  <Input type="color" {...props.field} id={props.id} />
 );
 
 const RenderedIntegerInput = <T extends FieldValues = FieldValues>(props: FieldProps<T>) => (
@@ -319,6 +323,7 @@ export const RenderedFormFields: {
     <Autocomplete
       options={props.formField.options ?? []}
       {...props.field}
+      id={props.id}
       onValueChange={props.field.onChange}
     />
   ),

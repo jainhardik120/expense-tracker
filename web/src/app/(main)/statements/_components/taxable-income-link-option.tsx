@@ -99,7 +99,7 @@ export const TaxableIncomeLinkOption = ({
                 setMode(value as TaxableMode);
               }}
             >
-              <SelectTrigger className="w-full">
+              <SelectTrigger aria-label="Taxable portion" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

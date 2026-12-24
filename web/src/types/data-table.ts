@@ -13,6 +13,7 @@ declare module '@tanstack/react-table' {
     unit?: string;
     icon?: React.FC<React.SVGProps<SVGSVGElement>>;
     align?: 'left' | 'right';
+    className?: string;
     selectable?: boolean;
   }
 }

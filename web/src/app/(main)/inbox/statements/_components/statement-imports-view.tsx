@@ -54,7 +54,12 @@ export const StatementImportsView = ({
     manualFiltering: false,
   });
   return (
-    <DataTable enablePagination={false} getItemValue={(item) => item.id} table={table}>
+    <DataTable
+      emptyText="No statements imported yet."
+      enablePagination={false}
+      getItemValue={(item) => item.id}
+      table={table}
+    >
       <DataTableToolbar table={table}>
         <RecognisedCards sources={sources} />
         <StatementImporter

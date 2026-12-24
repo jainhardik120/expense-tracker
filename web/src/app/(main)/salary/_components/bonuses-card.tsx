@@ -80,6 +80,7 @@ const createColumns = (
       row.original.source === 'rsu' ? null : (
         <div className="flex justify-end">
           <DeleteConfirmationDialog
+            item={row.original.name}
             mutation={deleteBonus}
             mutationInput={{ id: row.original.id }}
             refresh={refresh}

@@ -7,6 +7,8 @@ import Table from './_components/table';
 
 const loader = createLoader(recurringPaymentParser);
 
+export const metadata = { title: 'Recurring payments' };
+
 export default async function RecurringPaymentsPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParams> }>) {

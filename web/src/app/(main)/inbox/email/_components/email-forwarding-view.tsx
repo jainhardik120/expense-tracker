@@ -228,9 +228,11 @@ const SetupSection = ({ inbox }: { inbox: ActiveInbox }) => {
       </ol>
       <div className="flex flex-wrap gap-2 border-t pt-4">
         <DeleteConfirmationDialog
+          actionLabel="Create new address"
           description="You get a new address. Mail sent to the old one is dropped, so update the address in Gmail afterwards."
           mutation={rotate}
           mutationInput={undefined}
+          pendingLabel="Creating…"
           refresh={router.refresh}
           successToast={() => 'New address created'}
           title="Create a new address?"
@@ -241,9 +243,11 @@ const SetupSection = ({ inbox }: { inbox: ActiveInbox }) => {
           </Button>
         </DeleteConfirmationDialog>
         <DeleteConfirmationDialog
+          actionLabel="Disconnect"
           description="The address stops working and every received email is deleted from the app. Remove the forwarding filter in Gmail too."
           mutation={disconnect}
           mutationInput={undefined}
+          pendingLabel="Disconnecting…"
           refresh={router.refresh}
           successToast={() => 'Email forwarding disconnected'}
           title="Disconnect email forwarding?"
@@ -366,6 +370,7 @@ const DeleteEmailButton = ({ email }: { email: InboundEmail }) => {
           ? 'The email and its stored copy are deleted. The statement imported from it stays.'
           : 'The email and its stored copy are deleted from the app.'
       }
+      item="this email"
       mutation={remove}
       mutationInput={{ ids: [email.id] }}
       refresh={router.refresh}
@@ -458,7 +463,12 @@ const EmailForwardingView = ({
   });
   return (
     <AccountsContext value={accounts}>
-      <DataTable enablePagination={false} getItemValue={(item) => item.id} table={table}>
+      <DataTable
+        emptyText="Nothing waiting."
+        enablePagination={false}
+        getItemValue={(item) => item.id}
+        table={table}
+      >
         <DataTableToolbar table={table}>
           {inbox.configured ? (
             <ForwardingSetup inbox={inbox.inbox} />

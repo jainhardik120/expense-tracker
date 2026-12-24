@@ -34,6 +34,7 @@ const DeleteCheck = ({ id }: { id: string }) => {
   return (
     <DeleteConfirmationDialog
       description="The check is removed. Your statements are not changed."
+      item="this balance check"
       mutation={mutation}
       mutationInput={{ id }}
       refresh={router.refresh}
@@ -151,7 +152,12 @@ const BalanceChecksView = ({ overview }: { overview: AccountChecks[] }) => {
     pageCount: -1,
   });
   return (
-    <DataTable enablePagination={false} getItemValue={(item) => item.id} table={table}>
+    <DataTable
+      emptyText="No balance checks yet."
+      enablePagination={false}
+      getItemValue={(item) => item.id}
+      table={table}
+    >
       <DataTableToolbar table={table}>
         <CreateBalanceCheckForm
           accounts={accounts}

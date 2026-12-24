@@ -249,11 +249,20 @@ const EditOpeningBalance = ({ detail }: { detail: YearDetail }) => {
   );
 };
 
-const DeleteIncome = ({ id, budgetYearId }: { id: string; budgetYearId: string }) => {
+const DeleteIncome = ({
+  id,
+  name,
+  budgetYearId,
+}: {
+  id: string;
+  name: string;
+  budgetYearId: string;
+}) => {
   const router = useRouter();
   const mutation = api.budget.deleteIncomeLine.useMutation();
   return (
     <DeleteConfirmationDialog
+      item={name}
       mutation={mutation}
       mutationInput={{ id, budgetYearId }}
       refresh={() => {
@@ -355,7 +364,7 @@ const incomeColumns = ({
               />
             ) : null}
             <EditIncome budgetYearId={year.id} line={row.original} lineOptions={lineOptions} />
-            <DeleteIncome budgetYearId={year.id} id={row.original.id} />
+            <DeleteIncome budgetYearId={year.id} id={row.original.id} name={row.original.name} />
           </RowActions>
         ),
       enableSorting: false,

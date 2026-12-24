@@ -1,7 +1,7 @@
 'use client';
 
-import { endOfDay } from 'date-fns';
-import { fromZonedTime } from 'date-fns-tz';
+import { endOfDay, startOfDay } from 'date-fns';
+import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import { useQueryStates } from 'nuqs';
 
 import DateInput from '@/components/ui/date-input';
@@ -19,14 +19,18 @@ const DateFilter = () => {
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium">Start Date:</span>
         <DateInput
-          date={params.start ?? defaultStart}
-          onChange={(date) => setParams({ start: date }, { shallow: false })}
+          aria-label="Start date"
+          date={toZonedTime(params.start ?? defaultStart, tz)}
+          onChange={(date) => {
+            void setParams({ start: fromZonedTime(startOfDay(date), tz) }, { shallow: false });
+          }}
         />
       </div>
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium">End Date:</span>
         <DateInput
-          date={params.end ?? defaultEnd}
+          aria-label="End date"
+          date={toZonedTime(params.end ?? defaultEnd, tz)}
           onChange={(date) => {
             const localEnd = endOfDay(date);
             const utcEnd = fromZonedTime(localEnd, tz);

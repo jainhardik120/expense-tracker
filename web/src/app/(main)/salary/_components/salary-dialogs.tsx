@@ -675,6 +675,7 @@ const PaymentLines = ({
             }}
           />
           <Button
+            aria-label="Remove this line"
             size="icon"
             type="button"
             variant="ghost"
@@ -688,7 +689,7 @@ const PaymentLines = ({
       ))}
       <div className="flex flex-wrap gap-2">
         <Select onValueChange={addComponent}>
-          <SelectTrigger>
+          <SelectTrigger aria-label="Add component">
             <SelectValue placeholder="Add component" />
           </SelectTrigger>
           <SelectContent>
@@ -700,7 +701,7 @@ const PaymentLines = ({
           </SelectContent>
         </Select>
         <Select disabled={unresolvedBonuses.length === 0} onValueChange={addBonus}>
-          <SelectTrigger>
+          <SelectTrigger aria-label="Reconcile bonus">
             <SelectValue placeholder="Reconcile bonus" />
           </SelectTrigger>
           <SelectContent>
@@ -857,6 +858,7 @@ export const SalarySetupDialog = ({ data, onSaved }: { data: SalaryData; onSaved
                   </p>
                 </div>
                 <DeleteConfirmationDialog
+                  item={component.name}
                   mutation={deleteComponent}
                   mutationInput={{ id: component.id }}
                   refresh={onSaved}
@@ -903,6 +905,7 @@ export const SalarySetupDialog = ({ data, onSaved }: { data: SalaryData; onSaved
                     onSaved={onSaved}
                   />
                   <DeleteConfirmationDialog
+                    item={revision.name}
                     mutation={deleteRevision}
                     mutationInput={{ id: revision.id }}
                     refresh={onSaved}

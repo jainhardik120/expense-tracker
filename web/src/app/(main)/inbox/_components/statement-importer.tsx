@@ -134,7 +134,7 @@ const ItemRow = ({
               onChange({ accountId });
             }}
           >
-            <SelectTrigger className="w-full">
+            <SelectTrigger aria-label="Account" className="w-full">
               <SelectValue placeholder="Choose an account" />
             </SelectTrigger>
             <SelectContent>

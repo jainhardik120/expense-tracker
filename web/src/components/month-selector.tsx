@@ -60,7 +60,7 @@ const MonthSelector = () => {
           handleMonthChange(Number(value));
         }}
       >
-        <SelectTrigger className="w-[180px]">
+        <SelectTrigger aria-label="Month" className="w-[180px]">
           <SelectValue placeholder="Select month" />
         </SelectTrigger>
         <SelectContent>

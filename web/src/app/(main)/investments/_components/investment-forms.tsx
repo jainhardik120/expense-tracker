@@ -295,7 +295,7 @@ export const CreateInvestmentForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createInvestmentSchema}
-      successToast={(result) => `${result.length} investment(s) created`}
+      successToast={() => 'Investment created'}
       titleText="Add Investment"
     />
   );
@@ -343,7 +343,7 @@ export const UpdateInvestmentForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createInvestmentSchema}
-      successToast={(result) => `${result.length} investment(s) updated`}
+      successToast={() => 'Investment updated'}
       titleText="Update Investment"
     />
   );
@@ -463,6 +463,7 @@ export const DeleteInvestmentDialog = ({
   return (
     <DeleteConfirmationDialog
       dialog={dialog}
+      item="this investment"
       mutation={mutation}
       mutationInput={{ id: investmentId }}
       refresh={refresh}

@@ -10,7 +10,12 @@ import { type FormField } from '@/components/dynamic-form/dynamic-form-fields';
 import MutationModal from '@/components/mutation-modal';
 import { Button } from '@/components/ui/button';
 import { api } from '@/server/react';
-import { type Account, createSelfTransferSchema, type SelfTransferStatement } from '@/types';
+import {
+  type Account,
+  type createSelfTransferSchema,
+  selfTransferFormSchema,
+  type SelfTransferStatement,
+} from '@/types';
 
 const statementFormFields = (
   accountsData: Account[],
@@ -88,9 +93,9 @@ export const CreateSelfTransferStatementForm = ({
         await onSuccess?.(result[0].id);
         router.refresh();
       }}
-      schema={createSelfTransferSchema}
-      successToast={(result) => `${result.length} statement(s) created`}
-      titleText="Add Statement"
+      schema={selfTransferFormSchema}
+      successToast={() => 'Self transfer created'}
+      titleText="Add Self Transfer"
     />
   );
 };
@@ -118,9 +123,9 @@ export const UpdateSelfTransferStatementForm = ({
       mapInput={(values) => ({ ...values, id: statementId })}
       mutation={mutation}
       refresh={refresh}
-      schema={createSelfTransferSchema}
-      successToast={(result) => `${result.length} statement(s) updated`}
-      titleText="Update Statement"
+      schema={selfTransferFormSchema}
+      successToast={() => 'Self transfer updated'}
+      titleText="Update Self Transfer"
     />
   );
 };

@@ -43,10 +43,12 @@ const MultiColorPieChart = ({
   slices,
   formatValue,
   innerRadius = 50,
+  onSelect,
 }: {
   slices: PieSlice[];
   formatValue: (value: number) => string;
   innerRadius?: number;
+  onSelect?: (label: string) => void;
 }) => {
   const { pie, all } = useMemo(() => colourSlices(slices), [slices]);
   const total = all.reduce((sum, slice) => sum + slice.value, 0);
@@ -62,7 +64,18 @@ const MultiColorPieChart = ({
               />
             }
           />
-          <Pie data={pie} dataKey="value" innerRadius={innerRadius} nameKey="label">
+          <Pie
+            className={onSelect === undefined ? undefined : 'cursor-pointer'}
+            data={pie}
+            dataKey="value"
+            innerRadius={innerRadius}
+            nameKey="label"
+            onClick={(slice: { label?: string }) => {
+              if (slice.label !== undefined && slice.label !== OTHER) {
+                onSelect?.(slice.label);
+              }
+            }}
+          >
             {pie.map((slice) => (
               <Cell key={slice.label} fill={slice.fill} />
             ))}
@@ -76,7 +89,19 @@ const MultiColorPieChart = ({
               className="size-2.5 shrink-0 rounded-[2px]"
               style={{ backgroundColor: slice.fill }}
             />
-            <span className="truncate">{slice.label}</span>
+            {onSelect === undefined ? (
+              <span className="truncate">{slice.label}</span>
+            ) : (
+              <button
+                className="truncate underline-offset-4 hover:underline"
+                type="button"
+                onClick={() => {
+                  onSelect(slice.label);
+                }}
+              >
+                {slice.label}
+              </button>
+            )}
             <span className="text-muted-foreground ml-auto shrink-0 tabular-nums">
               {formatValue(slice.value)} ·{' '}
               {(total === 0 ? 0 : (slice.value / total) * PERCENT).toFixed(1)}%

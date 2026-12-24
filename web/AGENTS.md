@@ -20,6 +20,10 @@ When the user states a UI rule or preference, add it to this list in the same ch
 - A small feature (a calculator, a check, a settings list such as bank interest) lives in a dialog opened from a button on an existing page's card, not on a new page and not as another card on the page.
 - Keep summary cards (such as "Your numbers") to one line per row: put a secondary figure, such as a 1D change, inline before the main value instead of on a second line, and leave out rows that add clutter.
 
+## Data rules
+
+- An expense amount is always above zero. A refund is an outside transaction, never a negative expense. `statementIssue` in `src/types/index.ts` holds this check; every new way of writing a statement must use it or the same message.
+
 ## Database
 
 Production is Cloudflare D1 (`expense-tracker`), used by the Worker that serves https://expense-tracker.hardikja.in. `pnpm dev` uses that same production database over D1's HTTP API when `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_DATABASE_ID` are in the environment, so every local write is real. Without them it uses a separate local D1 in `web/.wrangler`.

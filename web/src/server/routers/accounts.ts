@@ -8,6 +8,7 @@ import {
   getCreditCards,
 } from '@/server/helpers/account';
 import { verifyCreditCardAccount } from '@/server/helpers/emi';
+import { explainIfStillUsed } from '@/server/helpers/still-used';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import {
   amount,
@@ -54,9 +55,12 @@ export const accountsRouter = createTRPCRouter({
   deleteAccount: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) => {
-      return ctx.db
-        .delete(bankAccount)
-        .where(and(eq(bankAccount.id, input.id), eq(bankAccount.userId, ctx.user.id)));
+      return explainIfStillUsed(
+        ctx.db
+          .delete(bankAccount)
+          .where(and(eq(bankAccount.id, input.id), eq(bankAccount.userId, ctx.user.id))),
+        'account',
+      );
     }),
   updateAccount: protectedProcedure
     .input(

@@ -55,6 +55,29 @@ export const createEmiColumns = (
     ),
   },
   {
+    accessorKey: 'nextPaymentOn',
+    header: 'Next Date',
+    cell: ({ row }) => {
+      const { nextPaymentOn } = row.original;
+      if (nextPaymentOn === null) {
+        return <span className="text-muted-foreground">Finished</span>;
+      }
+      return (
+        <span className="flex items-center gap-2">
+          <ZonedDate value={nextPaymentOn} />
+          {nextPaymentOn < new Date() ? <Badge variant="destructive">Overdue</Badge> : null}
+        </span>
+      );
+    },
+  },
+  {
+    accessorKey: 'nextPaymentAmount',
+    header: 'Next Payment',
+    cell: ({ row }) =>
+      row.original.nextPaymentAmount === null ? '' : formatCurrency(row.original.nextPaymentAmount),
+    meta: { align: 'right' },
+  },
+  {
     accessorKey: 'creditCardName',
     header: 'Credit Card',
   },
@@ -105,29 +128,6 @@ export const createEmiColumns = (
     meta: { align: 'right' },
   },
   {
-    accessorKey: 'nextPaymentOn',
-    header: 'Next Date',
-    cell: ({ row }) => {
-      const { nextPaymentOn } = row.original;
-      if (nextPaymentOn === null) {
-        return null;
-      }
-      return (
-        <span className="flex items-center gap-2">
-          <ZonedDate value={nextPaymentOn} />
-          {nextPaymentOn < new Date() ? <Badge variant="destructive">Overdue</Badge> : null}
-        </span>
-      );
-    },
-  },
-  {
-    accessorKey: 'nextPaymentAmount',
-    header: 'Next Payment',
-    cell: ({ row }) =>
-      row.original.nextPaymentAmount === null ? '' : formatCurrency(row.original.nextPaymentAmount),
-    meta: { align: 'right' },
-  },
-  {
     id: 'actions',
     cell: ({ row }) => {
       const deleteMutation = api.emis.deleteEmi.useMutation();
@@ -160,6 +160,7 @@ export const createEmiColumns = (
             onSaved={refresh}
           />
           <DeleteConfirmationDialog
+            item={row.original.name}
             mutation={deleteMutation}
             mutationInput={{ id: row.original.id }}
             refresh={() => {

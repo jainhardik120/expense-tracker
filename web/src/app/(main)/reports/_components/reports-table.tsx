@@ -20,7 +20,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { useDataTable } from '@/hooks/use-data-table';
-import { DATE_FORMAT } from '@/lib/format';
+import { BEGINNING_LABEL, DATE_FORMAT, isBeginningOfTime } from '@/lib/format';
 import type { PeriodTotals } from '@/types';
 
 import { BoundaryListItem, CreateBoundaryForm } from './boundary-forms';
@@ -52,6 +52,9 @@ const ReportsTable = ({ initialReport, initialBoundaries }: ReportsTableProps) =
         // eslint-disable-next-line react/no-unstable-nested-components
         cell: ({ row }) => {
           const { date } = row.original;
+          if (isBeginningOfTime(date)) {
+            return <p>{BEGINNING_LABEL}</p>;
+          }
           const d = typeof date === 'string' ? new Date(date) : date;
           const zonedDate = toZonedTime(d, timezone);
           const formatStr = DATE_FORMAT.date;

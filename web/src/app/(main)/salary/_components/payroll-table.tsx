@@ -110,7 +110,7 @@ const createPayrollColumns = (data: SalaryData, refresh: () => void): ColumnDef<
       if (status === null) {
         return <span className="text-muted-foreground">-</span>;
       }
-      return <Badge variant={status === 'Credited' ? 'default' : 'outline'}>{status}</Badge>;
+      return <Badge variant={status === 'Credited' ? 'success' : 'outline'}>{status}</Badge>;
     },
     meta: { label: 'EPFO' },
   },

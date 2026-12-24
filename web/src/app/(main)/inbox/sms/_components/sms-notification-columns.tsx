@@ -40,11 +40,13 @@ const JunkNotificationButton = ({
   const mutation = api.smsNotifications.update.useMutation();
   return (
     <DeleteConfirmationDialog
+      actionLabel="Junk"
       description="This will mark the notification as junked. You can still view it in the list with status filter."
       mutation={mutation}
       mutationInput={{ id: notificationId, status: 'junked' }}
+      pendingLabel="Saving…"
       refresh={onRefresh}
-      successToast={() => 'Notification junked successfully'}
+      successToast={() => 'Notification junked'}
       title="Junk this notification?"
     >
       <RowActionTrigger destructive icon={Trash} label="Junk" />

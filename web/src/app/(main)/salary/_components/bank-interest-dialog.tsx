@@ -339,7 +339,7 @@ export const BankInterestDialog = ({ onChanged }: { onChanged: () => void }) => 
             setSelected(value);
           }}
         >
-          <SelectTrigger className="w-full sm:w-64">
+          <SelectTrigger aria-label="Account" className="w-full sm:w-64">
             <SelectValue placeholder="Choose an account" />
           </SelectTrigger>
           <SelectContent>

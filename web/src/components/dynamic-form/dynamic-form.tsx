@@ -1,6 +1,15 @@
 'use client';
 
-import { type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef } from 'react';
+import {
+  type SyntheticEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -9,6 +18,7 @@ import {
   type UseFormReturn,
   type FieldValues,
   type DefaultValues,
+  type SubmitHandler,
 } from 'react-hook-form';
 
 import {
@@ -38,6 +48,7 @@ export type DynamicFormProps<Input extends FieldValues, Output extends FieldValu
   fields: Array<FormField<Input>>;
   submitButtonText?: string;
   submitButtonDisabled?: boolean;
+  submittingText?: string;
   FormFooter?: ({ form }: { form: UseFormReturn<Input, unknown, Output> }) => ReactNode;
   showSubmitButton?: boolean;
   ref?: Ref<UseFormReturn<Input, unknown, Output>>;
@@ -52,6 +63,7 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
   fields,
   submitButtonText,
   submitButtonDisabled,
+  submittingText = 'Please wait…',
   FormFooter,
   showSubmitButton,
   ref,
@@ -69,12 +81,25 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
     const serializedValues = JSON.stringify(defaultValues);
     if (prevDefaultValuesRef.current !== serializedValues) {
       prevDefaultValuesRef.current = serializedValues;
-      form.reset({
-        ...defaultValues,
-      });
+      form.reset({ ...defaultValues }, { keepDirtyValues: true, keepErrors: true });
     }
   }, [defaultValues, form]);
-  const onFormSubmit = onSubmit === undefined ? undefined : form.handleSubmit(onSubmit);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const runSubmit = async (event: SyntheticEvent<HTMLFormElement>, submit: SubmitHandler<U>) => {
+    if (submittingRef.current) {
+      event.preventDefault();
+      return;
+    }
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await form.handleSubmit(submit)(event);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
   const values = useWatch({ control: form.control }) as T;
 
   useEffect(() => {
@@ -99,7 +124,16 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
   const formId = useId();
   return (
     <Form {...form}>
-      <form className={cn('grid gap-4')} onSubmit={onFormSubmit}>
+      <form
+        className={cn('grid gap-4')}
+        onSubmit={
+          onSubmit === undefined
+            ? undefined
+            : (event) => {
+                void runSubmit(event, onSubmit);
+              }
+        }
+      >
         <div className={cn('grid gap-4 p-1', className)}>
           {fields.map((field) => {
             if (!isFieldVisible(field, values)) {
@@ -148,9 +182,11 @@ const DynamicForm = <T extends FieldValues, U extends FieldValues>({
         </div>
 
         {showSubmitButton === true && (
-          <Button className="mx-1" disabled={submitButtonDisabled} type="submit">
-            {submitButtonText ?? 'Submit'}
-          </Button>
+          <div className="group-data-[vaul-drawer-direction=bottom]/drawer-content:bg-background grid px-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:sticky group-data-[vaul-drawer-direction=bottom]/drawer-content:bottom-0 group-data-[vaul-drawer-direction=bottom]/drawer-content:z-10 group-data-[vaul-drawer-direction=bottom]/drawer-content:pt-2">
+            <Button disabled={submitting || submitButtonDisabled === true} type="submit">
+              {submitting ? submittingText : (submitButtonText ?? 'Submit')}
+            </Button>
+          </div>
         )}
         {FormFooter === undefined ? null : (
           <div className="mx-1 grid gap-4">

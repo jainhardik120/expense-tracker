@@ -169,7 +169,7 @@ export const TemplateEditor = ({
               setSpan({ from: value, to });
             }}
           >
-            <SelectTrigger className="h-8 w-[150px]" size="sm">
+            <SelectTrigger aria-label="Preview from" className="h-8 w-[150px]" size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -187,7 +187,7 @@ export const TemplateEditor = ({
               setSpan({ from, to: value });
             }}
           >
-            <SelectTrigger className="h-8 w-[150px]" size="sm">
+            <SelectTrigger aria-label="Preview to" className="h-8 w-[150px]" size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

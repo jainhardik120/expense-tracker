@@ -16,6 +16,7 @@ import { withZonedDatePart } from '@/lib/date-part';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
 import { assertOwnsAccountsAndFriends } from '@/server/helpers/account';
+import { EXPENSE_AMOUNT_MESSAGE } from '@/types';
 
 import {
   type AddKind,
@@ -89,6 +90,9 @@ const insertAddition = (
       }),
     );
     return { selfTransferId: id, statementId: null };
+  }
+  if (decision.statementKind === 'expense' && addition.direction === 'credit') {
+    throw new Error(`"${addition.description}" is money received. ${EXPENSE_AMOUNT_MESSAGE}`);
   }
   const category = decision.category.trim();
   if (category === '') {

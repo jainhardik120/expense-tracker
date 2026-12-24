@@ -9,6 +9,8 @@ import { BudgetWaterfall } from './_components/budget-waterfall';
 import { BudgetYearPicker } from './_components/budget-year-picker';
 import { UncountedAlert } from './_components/uncounted-alert';
 
+export const metadata = { title: 'Budget' };
+
 export default async function BudgetPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<{ year?: string }> }>) {

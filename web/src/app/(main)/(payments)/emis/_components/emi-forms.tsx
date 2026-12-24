@@ -117,7 +117,7 @@ export const CreateEmiForm = ({
         onCreated();
       }}
       schema={createEmiSchema}
-      successToast={(result) => `${result.length} EMI(s) created`}
+      successToast={() => 'EMI created'}
       titleText="Add EMI"
     />
   );
@@ -155,7 +155,7 @@ export const UpdateEmiForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createEmiSchema}
-      successToast={(result) => `${result.length} EMI(s) updated`}
+      successToast={() => 'EMI updated'}
       titleText="Update EMI"
     />
   );

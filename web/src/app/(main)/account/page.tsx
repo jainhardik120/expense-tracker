@@ -11,6 +11,8 @@ import Passkeys from './passkeys';
 import Sessions from './sessions';
 import TwoFactor from './two-factor';
 
+export const metadata = { title: 'Account' };
+
 export default async function SecurityPage() {
   const session = await auth.api
     .getSession({

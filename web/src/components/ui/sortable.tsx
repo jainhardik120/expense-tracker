@@ -488,7 +488,7 @@ const SortableItemHandle = React.forwardRef<HTMLButtonElement, SortableItemHandl
     const isDisabled = disabled ?? itemContext.disabled;
 
     const composedRef = useComposedRefs(forwardedRef, (node) => {
-      if (!(isDisabled ?? false)) {
+      if (isDisabled ?? false) {
         return;
       }
       itemContext.setActivatorNodeRef(node);

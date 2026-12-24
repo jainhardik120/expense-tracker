@@ -21,7 +21,7 @@ const FilterPanel = () => {
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium">Period:</span>
         <Select value={params.period} onValueChange={(value) => setParams({ period: value })}>
-          <SelectTrigger className="w-32">
+          <SelectTrigger aria-label="Period" className="w-32">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

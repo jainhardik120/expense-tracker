@@ -2,6 +2,8 @@ import { api } from '@/server/server';
 
 import { ImportReview } from './_components/import-review';
 
+export const metadata = { title: 'Bank statement' };
+
 export default async function StatementReviewPage(
   props: Readonly<PageProps<'/inbox/statements/[id]'>>,
 ) {

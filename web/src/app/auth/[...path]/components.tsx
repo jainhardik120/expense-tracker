@@ -151,10 +151,11 @@ export const LoginForm = () => {
           name: 'email',
           label: 'Email',
           type: 'custom',
-          render: (field) => (
+          render: (field, id) => (
             <Input
               autoComplete="email username webauthn"
               className="w-full"
+              id={id}
               placeholder="Email"
               type="email"
               value={field.value.toString()}
@@ -176,10 +177,11 @@ export const LoginForm = () => {
             </div>
           ),
           type: 'custom',
-          render: (field) => (
+          render: (field, id) => (
             <Input
               autoComplete="current-password webauthn"
               className="w-full"
+              id={id}
               placeholder="Password"
               type="password"
               value={field.value.toString()}

@@ -63,7 +63,7 @@ const createFutureMonthColumns = (onSelectMonth: (month: string) => void) => [
 ];
 
 export const FutureMonthsPaymentsCard = ({ creditData }: { creditData: CardsWithOutstanding }) => {
-  const { paymentsByMonth, recurringPayments, recurringHorizon } = creditData;
+  const { upcomingByMonth, recurringPayments, recurringHorizon } = creditData;
   const timezone = useTimezone();
   const [, setDateRange] = useQueryStates(dateParser, { shallow: false });
 
@@ -81,14 +81,14 @@ export const FutureMonthsPaymentsCard = ({ creditData }: { creditData: CardsWith
 
   const futureMonthsData = useMemo(() => {
     const allMonths = new Set([
-      ...Object.keys(paymentsByMonth),
+      ...Object.keys(upcomingByMonth),
       ...Object.keys(recurringPaymentsByMonth),
     ]);
 
     return Array.from(allMonths)
       .sort((a, b) => a.localeCompare(b))
       .map((month) => {
-        const emiPayments = paymentsByMonth[month] ?? [];
+        const emiPayments = upcomingByMonth[month] ?? [];
         const recurringPaymentsList = recurringPaymentsByMonth[month] ?? [];
 
         const emiTotal = emiPayments.reduce((sum, p) => sum + p.myShare, 0);
@@ -101,7 +101,7 @@ export const FutureMonthsPaymentsCard = ({ creditData }: { creditData: CardsWith
           total: emiTotal + recurringTotal,
         };
       });
-  }, [paymentsByMonth, recurringPaymentsByMonth]);
+  }, [upcomingByMonth, recurringPaymentsByMonth]);
 
   const { table } = useDataTable({
     data: futureMonthsData,
@@ -113,7 +113,7 @@ export const FutureMonthsPaymentsCard = ({ creditData }: { creditData: CardsWith
     <Card>
       <CardHeader>
         <CardTitle>Future Months</CardTitle>
-        <CardDescription>Upcoming payments by month</CardDescription>
+        <CardDescription>Payments still to come, this month onwards</CardDescription>
       </CardHeader>
       <CardContent>
         {futureMonthsData.length === 0 ? (

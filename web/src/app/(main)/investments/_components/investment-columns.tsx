@@ -313,7 +313,7 @@ export const createInvestmentColumns = (
     meta: { label: 'Status', variant: 'multiSelect', options: filters.statusOptions },
     enableColumnFilter: true,
     cell: ({ row }) => (
-      <Badge variant={row.original.isClosedPosition ? 'secondary' : 'default'}>
+      <Badge variant={row.original.isClosedPosition ? 'secondary' : 'success'}>
         {row.original.isClosedPosition ? 'Closed' : 'Open'}
       </Badge>
     ),

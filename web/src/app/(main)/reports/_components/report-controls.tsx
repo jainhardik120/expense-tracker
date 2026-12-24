@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useZonedFormat } from '@/hooks/use-zoned-format';
-import { DATE_FORMAT } from '@/lib/format';
+import { BEGINNING_LABEL, DATE_FORMAT, isBeginningOfTime } from '@/lib/format';
 import { errorMessage } from '@/lib/utils';
 import { api } from '@/server/react';
 
@@ -26,7 +26,9 @@ export const useBoundaryOptions = (boundaries: Boundary[]): BoundaryOption[] => 
   const zoned = useZonedFormat();
   return boundaries.map((boundary) => ({
     id: boundary.id,
-    label: zoned(boundary.boundaryDate, DATE_FORMAT.date),
+    label: isBeginningOfTime(boundary.boundaryDate)
+      ? BEGINNING_LABEL
+      : zoned(boundary.boundaryDate, DATE_FORMAT.date),
   }));
 };
 

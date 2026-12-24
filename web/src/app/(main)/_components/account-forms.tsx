@@ -17,7 +17,7 @@ const fields: FormField<z.infer<typeof createAccountSchema>>[] = [
   {
     name: 'startingBalance',
     label: 'Starting Balance',
-    type: 'input',
+    type: 'number',
     placeholder: '0',
   },
 ];
@@ -39,7 +39,8 @@ export const CreateAccountForm = ({ refresh }: { refresh?: () => void }) => {
       mutation={mutation}
       refresh={refresh}
       schema={createAccountSchema}
-      successToast={() => 'Account created successfully'}
+      successToast={() => 'Account created'}
+      titleText="Create Account"
     />
   );
 };
@@ -68,7 +69,7 @@ export const UpdateAccountForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createAccountSchema}
-      successToast={(result) => `${result.length} account(s) updated`}
+      successToast={() => 'Account updated'}
       titleText="Update Account"
     />
   );

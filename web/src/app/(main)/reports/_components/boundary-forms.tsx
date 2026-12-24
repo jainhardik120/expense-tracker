@@ -8,7 +8,7 @@ import { type FormField } from '@/components/dynamic-form/dynamic-form-fields';
 import MutationModal from '@/components/mutation-modal';
 import { Button } from '@/components/ui/button';
 import { useZonedFormat } from '@/hooks/use-zoned-format';
-import { DATE_FORMAT } from '@/lib/format';
+import { BEGINNING_LABEL, DATE_FORMAT, isBeginningOfTime } from '@/lib/format';
 import { api } from '@/server/react';
 import type { ReportBoundary as Boundary } from '@/types';
 
@@ -43,7 +43,7 @@ export const CreateBoundaryForm = ({ refresh }: { refresh?: () => void }) => {
       mutation={mutation}
       refresh={refresh}
       schema={createBoundarySchema}
-      successToast={() => 'Boundary created successfully'}
+      successToast={() => 'Boundary added'}
       titleText="Add Date Boundary"
     />
   );
@@ -62,7 +62,7 @@ const UpdateBoundaryForm = ({
   return (
     <MutationModal
       button={
-        <Button className="size-8" size="icon" variant="ghost">
+        <Button aria-label="Edit boundary" className="size-8" size="icon" variant="ghost">
           <Pencil className="size-4" />
         </Button>
       }
@@ -77,7 +77,7 @@ const UpdateBoundaryForm = ({
       mutation={mutation}
       refresh={refresh}
       schema={createBoundarySchema}
-      successToast={() => 'Boundary updated successfully'}
+      successToast={() => 'Boundary updated'}
       titleText="Update Date Boundary"
     />
   );
@@ -86,19 +86,27 @@ const UpdateBoundaryForm = ({
 const DeleteBoundaryButton = ({
   refresh,
   boundaryId,
+  label,
 }: {
   refresh?: () => void;
   boundaryId: string;
+  label: string;
 }) => {
   const mutation = api.reports.deleteBoundary.useMutation();
   return (
     <DeleteConfirmationDialog
+      item={`the ${label} boundary`}
       mutation={mutation}
       mutationInput={{ id: boundaryId }}
       refresh={refresh}
-      successToast={() => 'Boundary deleted successfully'}
+      successToast={() => 'Boundary deleted'}
     >
-      <Button className="size-8" size="icon" variant="ghost">
+      <Button
+        aria-label={`Delete the ${label} boundary`}
+        className="size-8"
+        size="icon"
+        variant="ghost"
+      >
         <Trash2 className="size-4" />
       </Button>
     </DeleteConfirmationDialog>
@@ -113,16 +121,19 @@ export const BoundaryListItem = ({
   refresh?: () => void;
 }) => {
   const zoned = useZonedFormat();
+  const label = isBeginningOfTime(boundary.boundaryDate)
+    ? BEGINNING_LABEL
+    : zoned(boundary.boundaryDate, DATE_FORMAT.date);
   return (
     <div className="flex items-center justify-between rounded-md border p-2">
-      <span className="font-medium">{zoned(boundary.boundaryDate, DATE_FORMAT.date)}</span>
+      <span className="font-medium">{label}</span>
       <div className="flex items-center gap-1">
         <UpdateBoundaryForm
           boundaryId={boundary.id}
           initialDate={boundary.boundaryDate}
           refresh={refresh}
         />
-        <DeleteBoundaryButton boundaryId={boundary.id} refresh={refresh} />
+        <DeleteBoundaryButton boundaryId={boundary.id} label={label} refresh={refresh} />
       </div>
     </div>
   );

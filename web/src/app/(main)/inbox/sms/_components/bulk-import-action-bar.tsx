@@ -143,7 +143,13 @@ export const BulkImportActionBar = <TRow extends RowData>({
         <Separator className="mr-1 ml-2 data-[orientation=vertical]:h-4" orientation="vertical" />
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button className="size-5" size="icon" variant="ghost" onClick={onClear}>
+            <Button
+              aria-label="Clear selection"
+              className="size-5"
+              size="icon"
+              variant="ghost"
+              onClick={onClear}
+            >
               <X className="size-3.5" />
             </Button>
           </TooltipTrigger>
