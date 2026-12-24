@@ -13,6 +13,8 @@ import {
   statements,
 } from '@/db/schema';
 import type { Database } from '@/lib/db';
+import { tradeResult } from '@/lib/investment-lots';
+import { withInvestedInr } from '@/server/helpers/investment/invested-inr';
 import { roundCurrency } from '@/server/helpers/investment/payments';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import { amount } from '@/types';
@@ -76,6 +78,7 @@ const investmentWithName = (db: Database) =>
       id: investments.id,
       kind: investments.investmentKind,
       code: investments.instrumentCode,
+      stockMarket: investments.stockMarket,
       investmentDate: investments.investmentDate,
       investmentAmount: investments.investmentAmount,
       units: investments.units,
@@ -107,7 +110,8 @@ const getOwnedInvestment = async (db: Database, userId: string, investmentId: st
   if (rows.length === 0) {
     throw new TRPCError({ code: 'NOT_FOUND', message: 'Investment not found' });
   }
-  return rows[0];
+  const [investment] = await withInvestedInr(rows);
+  return investment;
 };
 
 const getOwnedStatement = async (db: Database, userId: string, statementId: string) => {
@@ -228,8 +232,6 @@ const summarise = (
   return {
     paid,
     invested,
-    fees: payments.length === 0 ? null : roundCurrency(paid - invested),
-    feePercentage: payments.length === 0 || invested === 0 ? null : (paid - invested) / invested,
     firstPaidAt,
     daysToInvest: firstPaidAt === null ? null : differenceInCalendarDays(investedAt, firstPaidAt),
   };
@@ -300,16 +302,12 @@ export const investmentPaymentsRouter = createTRPCRouter({
         accountName: row.accountName,
         category: row.category,
       }));
-      const summary = summarise(
-        Number(investment.investmentAmount),
-        payments,
-        investment.investmentDate,
-      );
+      const summary = summarise(investment.investedInr, payments, investment.investmentDate);
       const received = roundCurrency(proceeds.reduce((sum, row) => sum + row.amount, 0));
       return {
         investment: {
           ...investment,
-          investmentAmount: Number(investment.investmentAmount),
+          investmentAmount: investment.investedInr,
           closedAmount: investment.closedAmount === null ? null : Number(investment.closedAmount),
         },
         payments,
@@ -317,10 +315,12 @@ export const investmentPaymentsRouter = createTRPCRouter({
         summary: {
           ...summary,
           received: proceeds.length === 0 ? null : received,
-          netResult:
-            proceeds.length === 0 || payments.length === 0
-              ? null
-              : roundCurrency(received - summary.paid),
+          ...tradeResult({
+            invested: summary.invested,
+            paid: payments.length === 0 ? null : summary.paid,
+            closedFor: investment.closedAmount === null ? null : Number(investment.closedAmount),
+            received: proceeds.length === 0 ? null : received,
+          }),
         },
       };
     }),
@@ -417,35 +417,39 @@ export const investmentPaymentsRouter = createTRPCRouter({
       const linkedInvestments =
         links.length === 0
           ? []
-          : await investmentWithName(ctx.db).where(
-              inArray(
-                investments.id,
-                links.map((link) => link.investmentId),
+          : await withInvestedInr(
+              await investmentWithName(ctx.db).where(
+                inArray(
+                  investments.id,
+                  links.map((link) => link.investmentId),
+                ),
               ),
             );
       const byId = new Map(linkedInvestments.map((row) => [row.id, row]));
       const total = Math.abs(Number(statement.amount));
       const direction = Number(statement.amount) < 0 ? 'out' : 'in';
       const allocated = roundCurrency(links.reduce((sum, link) => sum + Number(link.amount), 0));
-      const candidates = await investmentWithName(ctx.db).where(
-        direction === 'out'
-          ? and(
-              eq(investments.userId, ctx.user.id),
-              gte(
-                investments.investmentDate,
-                subDays(statement.createdAt, INVESTMENT_LOOKBACK_DAYS),
+      const candidates = await withInvestedInr(
+        await investmentWithName(ctx.db).where(
+          direction === 'out'
+            ? and(
+                eq(investments.userId, ctx.user.id),
+                gte(
+                  investments.investmentDate,
+                  subDays(statement.createdAt, INVESTMENT_LOOKBACK_DAYS),
+                ),
+                lte(
+                  investments.investmentDate,
+                  addDays(statement.createdAt, INVESTMENT_LOOKAHEAD_DAYS),
+                ),
+              )
+            : and(
+                eq(investments.userId, ctx.user.id),
+                eq(investments.isClosed, true),
+                gte(investments.closedAt, subDays(statement.createdAt, PROCEEDS_LOOKAHEAD_DAYS)),
+                lte(investments.closedAt, addDays(statement.createdAt, PROCEEDS_LOOKBACK_DAYS)),
               ),
-              lte(
-                investments.investmentDate,
-                addDays(statement.createdAt, INVESTMENT_LOOKAHEAD_DAYS),
-              ),
-            )
-          : and(
-              eq(investments.userId, ctx.user.id),
-              eq(investments.isClosed, true),
-              gte(investments.closedAt, subDays(statement.createdAt, PROCEEDS_LOOKAHEAD_DAYS)),
-              lte(investments.closedAt, addDays(statement.createdAt, PROCEEDS_LOOKBACK_DAYS)),
-            ),
+        ),
       );
       const paidByInvestment = await allocatedByInvestment(
         ctx.db,
@@ -468,7 +472,7 @@ export const investmentPaymentsRouter = createTRPCRouter({
                   amount: Number(link.amount),
                   investment: {
                     ...investment,
-                    investmentAmount: Number(investment.investmentAmount),
+                    investmentAmount: investment.investedInr,
                     closedAmount:
                       investment.closedAmount === null ? null : Number(investment.closedAmount),
                   },
@@ -479,7 +483,7 @@ export const investmentPaymentsRouter = createTRPCRouter({
           .filter((row) => !linkedIds.has(row.id))
           .map((row) => ({
             ...row,
-            investmentAmount: Number(row.investmentAmount),
+            investmentAmount: row.investedInr,
             closedAmount: row.closedAmount === null ? null : Number(row.closedAmount),
             alreadyPaid: paidByInvestment.get(row.id) ?? 0,
             distanceDays: Math.abs(
