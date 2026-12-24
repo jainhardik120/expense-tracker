@@ -66,7 +66,7 @@ export const auth = betterAuth({
     twoFactor({
       otpOptions: {
         sendOTP: async ({ user, otp }) => {
-          await sendAccountEmail(user.email, 'Enter OTP', user.name, otp);
+          await sendAccountEmail('code', user.email, user.name, otp);
         },
       },
     }),
@@ -90,14 +90,14 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
-      await sendAccountEmail(user.email, 'Verify your email', user.name, url);
+      await sendAccountEmail('verify', user.email, user.name, url);
     },
   },
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
     sendResetPassword: async ({ user, url }) => {
-      await sendAccountEmail(user.email, 'Reset your password', user.name, url);
+      await sendAccountEmail('reset', user.email, user.name, url);
     },
   },
   trustedOrigins: [
