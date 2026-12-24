@@ -3,6 +3,7 @@ import { api } from '@/server/server';
 import { BudgetCycles } from './_components/budget-cycles';
 import { BudgetHeadline } from './_components/budget-headline';
 import { BudgetIncome } from './_components/budget-income';
+import { BudgetResult } from './_components/budget-result';
 import { BudgetVariance } from './_components/budget-variance';
 import { BudgetWaterfall } from './_components/budget-waterfall';
 import { BudgetYearPicker } from './_components/budget-year-picker';
@@ -26,7 +27,7 @@ export default async function BudgetPage({
   return (
     <div className="flex flex-col gap-4">
       <BudgetYearPicker selectedId={selectedId} years={years} />
-      <BudgetHeadline detail={detail} />
+      {detail.ended ? <BudgetResult detail={detail} /> : <BudgetHeadline detail={detail} />}
       <BudgetVariance detail={detail} />
       <UncountedAlert detail={detail} />
       <BudgetWaterfall detail={detail} />

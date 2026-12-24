@@ -1,6 +1,6 @@
 'use client';
 
-import { Link2, SquarePen, SquareSlash, Trash } from 'lucide-react';
+import { CalendarRange, Link2, SquarePen, SquareSlash, Trash } from 'lucide-react';
 
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
 import { RowActions, RowActionTrigger } from '@/components/data-table/row-actions';
@@ -37,7 +37,11 @@ import {
   statementKindClassName,
 } from './statement-appearance';
 import { UpdateStatementForm } from './statement-forms';
-import { StatementLinkDialog } from './statement-link-dialog';
+import {
+  StatementBudgetYear,
+  StatementBudgetYearNote,
+  StatementLinkDialog,
+} from './statement-link-dialog';
 import { StatementSplitsDialog } from './statement-splits';
 
 const DeleteButton = ({
@@ -82,6 +86,11 @@ const StatementActions = ({
       <StatementLinkDialog
         statement={statement}
         trigger={<RowActionTrigger icon={Link2} label="Links" />}
+        onRefresh={onRefresh}
+      />
+      <StatementBudgetYear
+        statement={statement}
+        trigger={<RowActionTrigger icon={CalendarRange} label="Budget year" />}
         onRefresh={onRefresh}
       />
       <UpdateStatementForm
@@ -241,7 +250,14 @@ export const createStatementColumns = ({
     header: ({ column }) => <DataTableColumnHeader column={column} title="Date" />,
     cell: ({ row }) => {
       const date = row.original.createdAt;
-      return <ZonedDate pattern={DATE_FORMAT.dateTime} value={date} />;
+      return (
+        <div>
+          <ZonedDate pattern={DATE_FORMAT.dateTime} value={date} />
+          {isSelfTransfer(row.original) ? null : (
+            <StatementBudgetYearNote statement={row.original} />
+          )}
+        </div>
+      );
     },
     id: 'date',
     meta: {

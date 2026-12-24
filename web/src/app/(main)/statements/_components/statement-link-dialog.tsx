@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { toast } from 'sonner';
 
+import { AssignedBudgetYear, BudgetYearDialog } from '@/components/budget-year-dialog';
 import DeleteConfirmationDialog from '@/components/delete-confirmation-dialog';
 import Modal from '@/components/modal';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,35 @@ const isAlreadyLinked = (
   }
   return { isLinked: false };
 };
+
+const assignedYearOf = (statement: Statement) => {
+  const { budgetYearId } = statement.additionalAttributes;
+  return typeof budgetYearId === 'string' ? budgetYearId : null;
+};
+
+export const StatementBudgetYearNote = ({ statement }: { statement: Statement }) => {
+  const budgetYearId = assignedYearOf(statement);
+  return budgetYearId === null ? null : <AssignedBudgetYear budgetYearId={budgetYearId} />;
+};
+
+export const StatementBudgetYear = ({
+  statement,
+  onRefresh,
+  trigger,
+}: {
+  statement: Statement;
+  onRefresh: () => void;
+  trigger: React.ReactNode;
+}) => (
+  <BudgetYearDialog
+    budgetYearId={assignedYearOf(statement)}
+    id={statement.id}
+    kind="statement"
+    name={statement.category}
+    trigger={trigger}
+    onSaved={onRefresh}
+  />
+);
 
 export const StatementLinkDialog = ({
   statement,

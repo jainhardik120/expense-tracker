@@ -1,41 +1,23 @@
 import { randomUUID } from 'node:crypto';
 
-import { toZonedTime } from 'date-fns-tz';
 import { and, asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { atomic } from '@/db/atomic';
 import { runTogether } from '@/db/dialect';
-import { budgetIncomeLines, budgetLines, budgetYears } from '@/db/schema';
-import { cycleAllowance, monthsBetween, project } from '@/lib/budget-projection';
-import {
-  budgetWindow,
-  cycleStartDayOf,
-  nextCycleStart,
-  spansOverlap,
-  toCalendarDate,
-  zonedCycleStart,
-  zonedDaysBetween,
-} from '@/lib/budget-year';
+import { budgetIncomeLines, budgetLines, budgetYears, emis, statements } from '@/db/schema';
+import { spansOverlap, toCalendarDate } from '@/lib/budget-year';
 import { getTimezone } from '@/lib/date';
 import { type Database } from '@/lib/db';
 import {
   expenseLineOptions,
-  getScheduledTotals,
-  getStatementsInWindow,
   getCurrentYear,
   getYearIncomeLines,
   getYearLines,
-  cycleKeyFor,
-  spentOnDiscretionary,
-  summariseByCycle,
-  summariseIncome,
-  summariseLines,
 } from '@/server/helpers/budget';
 import { getLineOptions } from '@/server/helpers/budget-line-filter';
-import { getPendingIncome } from '@/server/helpers/pending-income';
-import { getPendingSmsEstimate } from '@/server/helpers/sms-estimate';
-import { getNetBalance } from '@/server/helpers/summary';
+import { loadYearDetail, YEAR_NOT_FOUND } from '@/server/helpers/budget-year-detail';
+import { getEmiData, getStatementAttributes } from '@/server/helpers/emi';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
 import {
   budgetIncomeLineSchema,
@@ -43,8 +25,6 @@ import {
   budgetLineFormSchema,
   budgetYearSchema,
 } from '@/types/budget';
-
-const YEAR_NOT_FOUND = 'Budget year not found';
 
 const assertOwnedYear = async (db: Database, userId: string, budgetYearId: string) => {
   const years = await db
@@ -159,171 +139,42 @@ export const budgetRouter = createTRPCRouter({
 
   getYearDetail: protectedProcedure
     .input(z.object({ budgetYearId: z.string() }))
-    .query(async ({ ctx, input }) => {
-      const year = await assertOwnedYear(ctx.db, ctx.user.id, input.budgetYearId);
-      const timeZone = await getTimezone();
-      const window = budgetWindow(year, timeZone);
-      const zoned = (date: Date) => toZonedTime(date, timeZone);
-      const [lines, incomeLines] = await Promise.all([
-        getYearLines(ctx.db, year.id),
-        getYearIncomeLines(ctx.db, year.id),
-      ]);
-      const scoped = await getStatementsInWindow(ctx.db, ctx.user.id, window.start, window.end);
-      const { totals, unclaimed, actualsByLine } = summariseLines(lines, scoped);
-      const now = new Date();
-      const started = window.start <= now;
-      const from = started ? now : window.start;
-      const until = window.end > from ? window.end : from;
-      const pending = await getPendingIncome(ctx.db, ctx.user.id, from, until);
-      const income = summariseIncome(
-        incomeLines,
-        scoped,
-        new Set(unclaimed.map((statement) => statement.id)),
-        pending,
-      );
-      const uncounted = [
-        ...unclaimed.filter((statement) => statement.statementKind === 'expense'),
-        ...income.unmatched,
-      ];
-      const totalMonths = monthsBetween(zoned(window.start), zoned(window.end));
+    .query(({ ctx, input }) => loadYearDetail(ctx.db, ctx.user.id, input.budgetYearId)),
 
-      const [today, opening] = await Promise.all([
-        getNetBalance(ctx.db, ctx.user.id),
-        getNetBalance(ctx.db, ctx.user.id, window.start),
-      ]);
-      const { inAccounts, owedToFriends, net: balanceToday } = today;
-      const openingBalance = opening.net;
-
-      const cyclesTotal = Math.round(totalMonths);
-      const incomeCyclesRemaining = pending.payments;
-      const cyclesElapsed = Math.max(cyclesTotal - incomeCyclesRemaining, 0);
-      const monthsRemaining = Math.max(monthsBetween(zoned(from), zoned(until)), 0);
-
-      const earmarkedIncome = new Map(income.earmarked);
-      const openingLineId =
-        year.openingBalanceDestination === 'line' &&
-        lines.some((line) => line.id === year.openingBalanceLineId)
-          ? year.openingBalanceLineId
-          : null;
-      if (openingLineId !== null) {
-        earmarkedIncome.set(
-          openingLineId,
-          (earmarkedIncome.get(openingLineId) ?? 0) + openingBalance,
-        );
-      }
-      const openingInWaterfall =
-        year.openingBalanceDestination === 'waterfall' ||
-        (year.openingBalanceDestination === 'line' && openingLineId === null);
-      const keptOutside =
-        (year.openingBalanceDestination === 'excluded' ? openingBalance : 0) +
-        incomeLines
-          .filter((line) => line.destination === 'excluded' && line.source === 'statements')
-          .reduce((sum, line) => sum + (income.claimedByLine.get(line.id) ?? 0), 0);
-
-      const pendingSms = started
-        ? await getPendingSmsEstimate(ctx.db, ctx.user.id)
-        : { totalSpend: 0, count: 0 };
-
-      const scheduled = await getScheduledTotals(
-        ctx.db,
-        ctx.user.id,
-        lines,
-        scoped,
-        window.start,
-        window.end,
-        now,
-      );
-
-      const projection = project(
-        totals.map((line) => ({
-          lineId: line.lineId,
-          name: line.name,
-          allocationKind: line.allocationKind,
-          allocationAmount: line.allocationAmount,
-          discretionary: line.discretionary,
-          closed: line.closed,
-          actual: line.actual,
-          earmarkedIncome: earmarkedIncome.get(line.lineId) ?? 0,
-          scheduled: scheduled.get(line.lineId) ?? { year: 0, toDate: 0, remaining: 0, overdue: 0 },
-          pacePerMonth: cyclesElapsed > 0 ? line.actual / cyclesElapsed : 0,
-        })),
-        income.waterfall,
-        cyclesElapsed,
-        cyclesTotal,
-        openingInWaterfall ? openingBalance : 0,
-        monthsRemaining,
-        pendingSms.totalSpend,
-        income.pendingWaterfall,
-      );
-      const cycleStartDay = cycleStartDayOf(year);
-      const cycles = summariseByCycle(lines, scoped, cycleStartDay, timeZone);
-      const openCycle = cycleKeyFor(from, cycleStartDay, timeZone);
-      const spentThisCycle = spentOnDiscretionary(
-        cycles.find((row) => row.cycle === openCycle),
-        lines,
-      );
-      const cycleStart = zonedCycleStart(openCycle, cycleStartDay, timeZone);
-      const nextCycle = nextCycleStart(cycleStart, timeZone);
-      const cycleEnd = nextCycle < window.end ? nextCycle : window.end;
-      const daysLeft = Math.max(zonedDaysBetween(from, cycleEnd, timeZone), 0);
-      const allowanceInputs = {
-        spent: spentThisCycle + pendingSms.totalSpend,
-        monthsFromCycleStart: monthsBetween(zoned(cycleStart), zoned(window.end)),
-        cycleMonths: monthsBetween(zoned(cycleStart), zoned(cycleEnd)),
-        daysLeftInCycle: daysLeft,
-        daysInCycle: zonedDaysBetween(cycleStart, cycleEnd, timeZone),
-      };
-      const thisCycle = {
-        key: openCycle,
-        endsOn: cycleEnd,
-        daysLeft,
-        recorded: spentThisCycle,
-        allowanceInputs,
-        ...cycleAllowance({ affordable: projection.affordable, ...allowanceInputs }),
-      };
-
-      return {
-        year,
-        window,
-        started,
-        daysLeftInYear: Math.max(zonedDaysBetween(from, window.end, timeZone), 0),
-        lines,
-        incomeLines,
-        totals,
-        projection,
-        actualsByLine,
-        commitmentsByLine: Object.fromEntries(
-          [...scheduled].map(([lineId, schedule]) => [lineId, schedule.pendingPayments]),
-        ),
-        balanceToday,
-        balanceParts: { inAccounts, owedToFriends },
-        pendingSpend: pendingSms.totalSpend,
-        pendingCount: pendingSms.count,
-        openingBalance,
-        keptOutside,
-        incomeCyclesRemaining,
-        pendingIncome: pending,
-        pendingCounted: income.pendingCounted,
-        incomeByLine: Object.fromEntries(
-          incomeLines.map((line) => [
-            line.id,
-            income.pendingByLine.get(line.id) ?? income.claimedByLine.get(line.id) ?? 0,
-          ]),
-        ),
-        cycles,
-        thisCycle,
-        uncounted: uncounted
-          .toSorted((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
-          .map((statement) => ({
-            id: statement.id,
-            createdAt: statement.createdAt,
-            category: statement.category,
-            tags: statement.tags,
-            statementKind: statement.statementKind,
-            balanceEffect: -statement.costAmount,
-          })),
-      };
-    }),
+  assignYear: protectedProcedure
+    .input(
+      z.object({
+        kind: z.enum(['statement', 'emi']),
+        id: z.uuid(),
+        budgetYearId: z.uuid().nullable(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      atomic(ctx.db, ctx.user.id, async (queue) => {
+        if (input.budgetYearId !== null) {
+          await assertOwnedYear(ctx.db, ctx.user.id, input.budgetYearId);
+        }
+        const budgetYearId = input.budgetYearId ?? undefined;
+        if (input.kind === 'emi') {
+          const { additionalAttributes } = await getEmiData(ctx.db, ctx.user.id, input.id);
+          queue(
+            ctx.db
+              .update(emis)
+              .set({ additionalAttributes: { ...additionalAttributes, budgetYearId } })
+              .where(and(eq(emis.id, input.id), eq(emis.userId, ctx.user.id))),
+          );
+        } else {
+          const { attributes } = await getStatementAttributes(ctx.db, ctx.user.id, input.id);
+          queue(
+            ctx.db
+              .update(statements)
+              .set({ additionalAttributes: { ...attributes, budgetYearId } })
+              .where(and(eq(statements.id, input.id), eq(statements.userId, ctx.user.id))),
+          );
+        }
+        return () => ({ success: true });
+      }),
+    ),
 
   setGoal: protectedProcedure
     .input(z.object({ budgetYearId: z.string(), amount: z.number().int().positive() }))

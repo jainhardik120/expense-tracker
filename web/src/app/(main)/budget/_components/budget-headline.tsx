@@ -22,6 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useZonedFormat } from '@/hooks/use-zoned-format';
 import { cycleAllowance } from '@/lib/budget-projection';
 import { formatCurrency, DATE_FORMAT } from '@/lib/format';
 import type { YearDetail } from '@/types/router-outputs';
@@ -35,7 +36,7 @@ const OVERDRAWN = 'text-red-600';
 const MUTED = 'text-muted-foreground';
 const UNDER_PACE = 'text-green-600';
 
-const Row = ({
+export const Row = ({
   label,
   value,
   note,
@@ -133,7 +134,7 @@ const restSentence = (
 export const BudgetHeadline = ({ detail }: { detail: YearDetail }) => {
   const {
     projection,
-    balanceToday,
+    balance,
     incomeCyclesRemaining,
     pendingCounted,
     pendingSpend,
@@ -153,6 +154,7 @@ export const BudgetHeadline = ({ detail }: { detail: YearDetail }) => {
     unrecordedSpend,
   } = projection;
 
+  const zoned = useZonedFormat();
   const [editing, setEditing] = useState(false);
   const [draftGoal, setDraftGoal] = useState<number | null>(null);
   const previewing = draftGoal !== null && (editing || draftGoal !== savedGoal);
@@ -171,7 +173,7 @@ export const BudgetHeadline = ({ detail }: { detail: YearDetail }) => {
   const months = projection.spendMonths;
   const incomeRemaining = pendingCounted;
   const { keptOutside } = detail;
-  const totalAvailable = balanceToday - pendingSpend + incomeRemaining - keptOutside;
+  const totalAvailable = balance - pendingSpend + incomeRemaining - keptOutside;
   const leftToSpendOrInvest = totalAvailable - commitmentsRemaining;
   const { daysLeftInYear, pendingIncome } = detail;
   const named = describeLines(projection.lines);
@@ -185,7 +187,7 @@ export const BudgetHeadline = ({ detail }: { detail: YearDetail }) => {
     setDate(parse(thisCycle.key, 'yyyy-MM', new Date()), detail.year.startDate.getUTCDate()),
     DATE_FORMAT.day,
   );
-  const cycleCloses = format(thisCycle.endsOn, DATE_FORMAT.day);
+  const cycleCloses = zoned(thisCycle.endsOn, DATE_FORMAT.day);
   const paceColour = thisCycle.spent > thisCycle.onPace ? OVERDRAWN : UNDER_PACE;
 
   return (
@@ -203,7 +205,7 @@ export const BudgetHeadline = ({ detail }: { detail: YearDetail }) => {
           </CardDescription>
         </CardHeader>
         <CardContent className="text-sm">
-          <Row label="Balance today" value={balanceToday} />
+          <Row label="Balance today" value={balance} />
           {pendingCount === 0 ? null : (
             <Row
               label="Spent but not entered yet"
@@ -215,7 +217,7 @@ export const BudgetHeadline = ({ detail }: { detail: YearDetail }) => {
           {keptOutside === 0 ? null : (
             <Row
               label="Kept outside the budget"
-              note="income set to stay out of the plan"
+              note="last year’s leftover and income you keep out of the plan"
               value={-keptOutside}
             />
           )}

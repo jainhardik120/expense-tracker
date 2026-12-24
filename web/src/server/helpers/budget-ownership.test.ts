@@ -31,6 +31,7 @@ const row = (
   statementKind,
   amount,
   emiId: null,
+  assignedYearId: null,
   emiName: null,
   installment: null,
   accountId,

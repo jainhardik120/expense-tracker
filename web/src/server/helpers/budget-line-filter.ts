@@ -9,6 +9,7 @@ import {
   lt,
   lte,
   not,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -22,12 +23,13 @@ import { budgetWindow } from '@/lib/budget-year';
 import { getTimezone } from '@/lib/date';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
-import { getCurrentYear } from '@/server/helpers/budget';
+import { getBudgetStatements, getCurrentYear } from '@/server/helpers/budget';
 import { budgetRuleSchema, emptyBudgetRule, type BudgetRule } from '@/types/budget';
 
 type Column = TableColumn | SQL | SQL.Aliased;
 
 export type RuleColumns = {
+  id: TableColumn;
   createdAt: TableColumn;
   category: Column;
   tags: Column;
@@ -38,6 +40,8 @@ export type RuleColumns = {
 };
 
 type LineTarget = {
+  broughtIn: string[];
+  movedOut: string[];
   start: Date;
   end: Date;
   rule: BudgetRule;
@@ -83,8 +87,14 @@ export const lineScopeCondition = (scope: LineScope, columns: RuleColumns): SQL 
   return or(
     ...scope.targets.map((target) =>
       and(
-        gte(columns.createdAt, target.start),
-        lt(columns.createdAt, target.end),
+        or(
+          and(
+            gte(columns.createdAt, target.start),
+            lt(columns.createdAt, target.end),
+            target.movedOut.length === 0 ? undefined : notInArray(columns.id, target.movedOut),
+          ),
+          target.broughtIn.length === 0 ? undefined : inArray(columns.id, target.broughtIn),
+        ),
         reachableBy[target.side],
         ruleMatches(target.rule, columns),
         ...target.claimedEarlier.map((rule) => not(ruleMatches(rule, columns))),
@@ -123,6 +133,17 @@ export const resolveLineScope = instrumentedFunction(
     ]);
     const timeZone = await getTimezone();
     const yearById = new Map(years.map((year) => [year.id, year]));
+    const assigned = (await getBudgetStatements(db, userId, null, new Set(yearIds))).filter(
+      (statement) => statement.assignedYearId !== null,
+    );
+    const placement = (yearId: string) => ({
+      broughtIn: assigned
+        .filter((statement) => statement.assignedYearId === yearId)
+        .map((statement) => statement.id),
+      movedOut: assigned
+        .filter((statement) => statement.assignedYearId !== yearId)
+        .map((statement) => statement.id),
+    });
     const targets: LineTarget[] = [];
     const rulesBefore = (
       family: Array<{ budgetYearId: string; position: number; rule: unknown }>,
@@ -139,6 +160,7 @@ export const resolveLineScope = instrumentedFunction(
       }
       targets.push({
         ...budgetWindow(year, timeZone),
+        ...placement(year.id),
         rule: parseRule(line.rule),
         claimedEarlier: rulesBefore(spendLines, line),
         side: 'spend',
@@ -151,6 +173,7 @@ export const resolveLineScope = instrumentedFunction(
       }
       targets.push({
         ...budgetWindow(year, timeZone),
+        ...placement(year.id),
         rule: parseRule(line.rule),
         claimedEarlier: [
           ...spendLines
@@ -230,6 +253,8 @@ export const resolveChartLineScope = instrumentedFunction(
         {
           start,
           end,
+          broughtIn: [],
+          movedOut: [],
           rule: parseRule(line.rule),
           claimedEarlier: lines
             .filter((other) => other.position < line.position)

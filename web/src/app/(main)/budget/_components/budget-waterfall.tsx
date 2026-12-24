@@ -58,14 +58,28 @@ const describeAllocation = (kind: string, amount: number): string => {
   return suffix === undefined ? '—' : `${formatCurrency(amount)} ${suffix}`;
 };
 
-const waterfallColumns = (
-  year: YearDetail['year'],
-  window: YearDetail['window'],
-  projection: YearDetail['projection'],
+const committedColumn = (
   commitmentsByLine: YearDetail['commitmentsByLine'],
-  actualsByLine: YearDetail['actualsByLine'],
-): ColumnDef<WaterfallRow>[] => {
+): ColumnDef<WaterfallRow> => ({
+  id: 'committed',
+  header: 'Committed',
+  cell: ({ row }) => (
+    <CommittedValue payments={commitmentsByLine[row.original.lineId] ?? []} row={row.original} />
+  ),
+  enableSorting: false,
+  meta: { align: 'right' },
+});
+
+const waterfallColumns = ({
+  year,
+  statementRange,
+  projection,
+  commitmentsByLine,
+  actualsByLine,
+  ended,
+}: YearDetail): ColumnDef<WaterfallRow>[] => {
   const budgetYearId = year.id;
+  const isSettled = ended && projection.commitmentsRemaining === 0;
   return [
     {
       id: 'position',
@@ -127,22 +141,11 @@ const waterfallColumns = (
       enableSorting: false,
       meta: { align: 'right' },
     },
-    {
-      id: 'committed',
-      header: 'Committed',
-      cell: ({ row }) => (
-        <CommittedValue
-          payments={commitmentsByLine[row.original.lineId] ?? []}
-          row={row.original}
-        />
-      ),
-      enableSorting: false,
-      meta: { align: 'right' },
-    },
+    ...(isSettled ? [] : [committedColumn(commitmentsByLine)]),
     {
       id: 'remaining',
       header: 'Remaining',
-      cell: ({ row }) => <WaterfallValue field="remaining" row={row.original} />,
+      cell: ({ row }) => <WaterfallValue ended={ended} field="remaining" row={row.original} />,
       enableSorting: false,
       meta: { align: 'right' },
     },
@@ -154,15 +157,16 @@ const waterfallColumns = (
           {row.original.projected === undefined ? null : (
             <LineBreakdown
               claims={describeRule(row.original.rule)}
+              ended={isSettled}
               line={row.original.projected}
               matchedCount={row.original.matchedCount}
               projection={projection}
             />
           )}
           <ViewStatementsAction
-            end={window.end}
+            end={statementRange.end}
             lineId={row.original.lineId}
-            start={window.start}
+            start={statementRange.start}
           />
           <EditLine budgetYearId={budgetYearId} line={row.original.line} />
           <DeleteLine budgetYearId={budgetYearId} id={row.original.lineId} />
@@ -181,7 +185,7 @@ export const BudgetWaterfall = ({ detail }: { detail: YearDetail }) => {
   const [, startTransition] = useTransition();
   const createLine = api.budget.createLine.useMutation();
   const reorderLines = api.budget.reorderLines.useMutation();
-  const { year, lines, totals, projection, commitmentsByLine, actualsByLine } = detail;
+  const { year, lines, totals, projection } = detail;
 
   const projected = new Map(projection.lines.map((line) => [line.lineId, line]));
   const lineById = new Map(lines.map((line) => [line.id, line]));
@@ -215,7 +219,7 @@ export const BudgetWaterfall = ({ detail }: { detail: YearDetail }) => {
 
   const { table } = useDataTable({
     data: rows,
-    columns: waterfallColumns(year, detail.window, projection, commitmentsByLine, actualsByLine),
+    columns: waterfallColumns(detail),
     pageCount: -1,
   });
 

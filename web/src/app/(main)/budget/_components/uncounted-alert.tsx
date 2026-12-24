@@ -19,8 +19,13 @@ const KIND_LABELS: Record<string, string> = {
   friend_transaction: 'Friend, no account',
 };
 
+const planGap = (total: number) => {
+  const direction = total < 0 ? 'more' : 'less';
+  return `Until a line takes them up, the plan on the right of the summary works from ${formatCurrency(Math.abs(total))} ${direction} than you really have. `;
+};
+
 export const UncountedAlert = ({ detail }: { detail: YearDetail }) => {
-  const { uncounted } = detail;
+  const { uncounted, ended } = detail;
   if (uncounted.length === 0) {
     return null;
   }
@@ -36,10 +41,8 @@ export const UncountedAlert = ({ detail }: { detail: YearDetail }) => {
         <CardDescription>
           {uncounted.length === 1 ? 'It moved' : 'Together they moved'} your balance by{' '}
           {formatCurrency(total)}, but no budget or income line counts{' '}
-          {uncounted.length === 1 ? 'it' : 'them'}. Until a line takes them up, the plan on the
-          right of the summary works from {formatCurrency(Math.abs(total))}{' '}
-          {total < 0 ? 'more' : 'less'} than you really have. Widen a line&apos;s rule below, or add
-          an income line for them.
+          {uncounted.length === 1 ? 'it' : 'them'}. {ended ? '' : planGap(total)}
+          Widen a line&apos;s rule below, or add an income line for them.
         </CardDescription>
       </CardHeader>
       <CardContent>

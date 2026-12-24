@@ -1,10 +1,11 @@
 import { toZonedTime } from 'date-fns-tz';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gte, isNotNull, lt, or, sql } from 'drizzle-orm';
 
 import { statementAttribute } from '@/db/attribute-sql';
 import { asText, orZero, totalOf } from '@/db/expressions';
 import { budgetIncomeLines, budgetLines, budgetYears, emis, splits, statements } from '@/db/schema';
 import { summariseActual, type ActualGroup } from '@/lib/budget-actual';
+import { type BudgetWindow } from '@/lib/budget-assignment';
 import {
   budgetLineFor,
   canCountAsIncome,
@@ -16,7 +17,6 @@ import {
 import { pickCurrentYear } from '@/lib/budget-year';
 import { type Database } from '@/lib/db';
 import { instrumentedFunction } from '@/lib/instrumentation';
-import { buildQueryConditions } from '@/server/helpers';
 import { getEmis } from '@/server/helpers/emi';
 import { getEmiPaymentsInRange, type ScheduledEmiPayment } from '@/server/helpers/emi-calculations';
 import { type PendingIncome } from '@/server/helpers/pending-income';
@@ -37,6 +37,7 @@ export type ScopedStatement = OwnableStatement & {
   emiName: string | null;
   installment: number | null;
   createdAt: Date;
+  assignedYearId: string | null;
   myAmount: number;
   costAmount: number;
 };
@@ -75,9 +76,18 @@ export const getYearIncomeLines = instrumentedFunction(
     ).map((line) => ({ ...line, rule: parseRule(line.rule) })),
 );
 
-export const getStatementsInWindow = instrumentedFunction(
-  'getStatementsInWindow',
-  async (db: Database, userId: string, start: Date, end: Date): Promise<ScopedStatement[]> => {
+const assignedYear = sql<
+  string | null
+>`coalesce(${statementAttribute('budgetYearId')}, ${emis.additionalAttributes}->>'budgetYearId')`;
+
+export const getBudgetStatements = instrumentedFunction(
+  'getBudgetStatements',
+  async (
+    db: Database,
+    userId: string,
+    window: BudgetWindow | null,
+    yearIds: ReadonlySet<string>,
+  ): Promise<ScopedStatement[]> => {
     const owed = db
       .select({ statementId: splits.statementId, total: totalOf(splits.amount).as('total') })
       .from(splits)
@@ -96,6 +106,7 @@ export const getStatementsInWindow = instrumentedFunction(
         amount: statements.amount,
         attributes: statements.additionalAttributes,
         emiName: emis.name,
+        assignedYearId: assignedYear,
         owed: orZero(owed.total),
       })
       .from(statements)
@@ -104,7 +115,17 @@ export const getStatementsInWindow = instrumentedFunction(
         and(eq(asText(emis.id), statementAttribute('emiId')), eq(emis.userId, userId)),
       )
       .leftJoin(owed, eq(owed.statementId, statements.id))
-      .where(and(...buildQueryConditions(statements, userId, start, end)))
+      .where(
+        and(
+          eq(statements.userId, userId),
+          or(
+            window === null
+              ? undefined
+              : and(gte(statements.createdAt, window.start), lt(statements.createdAt, window.end)),
+            isNotNull(assignedYear),
+          ),
+        ),
+      )
       .orderBy(asc(statements.createdAt), asc(statements.id));
 
     return rows.map(({ attributes, owed: owedAmount, ...row }) => {
@@ -113,6 +134,10 @@ export const getStatementsInWindow = instrumentedFunction(
       return {
         ...row,
         amount,
+        assignedYearId:
+          row.assignedYearId !== null && yearIds.has(row.assignedYearId)
+            ? row.assignedYearId
+            : null,
         emiId: attributes.emiId ?? null,
         installment: attributes.installmentNo ?? null,
         accountRefs: [row.accountId, row.friendId],
@@ -279,11 +304,20 @@ export const cycleKeyFor = (date: Date, cycleStartDay: number, timeZone: string)
   return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}`;
 };
 
+export const clampCycle = (cycle: string, lastCycle?: string, firstCycle?: string): string => {
+  if (lastCycle !== undefined && cycle > lastCycle) {
+    return lastCycle;
+  }
+  return firstCycle !== undefined && cycle < firstCycle ? firstCycle : cycle;
+};
+
 export const summariseByCycle = (
   lines: BudgetLineRow[],
   scoped: ScopedStatement[],
   cycleStartDay: number,
   timeZone: string,
+  lastCycle?: string,
+  firstCycle?: string,
 ): CycleRow[] => {
   const ordered = [...lines].sort((a, b) => a.position - b.position);
   const byCycle = new Map<string, Record<string, number>>();
@@ -293,7 +327,11 @@ export const summariseByCycle = (
     if (index === -1) {
       continue;
     }
-    const key = cycleKeyFor(statement.createdAt, cycleStartDay, timeZone);
+    const key = clampCycle(
+      cycleKeyFor(statement.createdAt, cycleStartDay, timeZone),
+      lastCycle,
+      firstCycle,
+    );
     const row = byCycle.get(key) ?? {};
     row[ordered[index].name] = (row[ordered[index].name] ?? 0) + statement.costAmount;
     byCycle.set(key, row);
@@ -325,6 +363,8 @@ export const spentOnDiscretionary = (
 
 export type ScheduleTotals = { year: number; toDate: number; remaining: number; overdue: number };
 
+const LAST_DATE = new Date('9999-12-31');
+
 type ScheduleDetails = ScheduleTotals & { pendingPayments: ScheduledEmiPayment[] };
 
 export const scheduleTotalsFrom = (
@@ -349,22 +389,27 @@ export const getScheduledTotals = instrumentedFunction(
     userId: string,
     lines: BudgetLineRow[],
     scoped: ScopedStatement[],
-    from: Date,
-    to: Date,
-    now: Date,
+    { yearId, window, now }: { yearId: string; window: BudgetWindow; now: Date },
+    yearIds: ReadonlySet<string>,
   ): Promise<Map<string, ScheduleDetails>> => {
     const totals = new Map<string, ScheduleDetails>();
     if (lines.length === 0) {
       return totals;
     }
 
-    const emis = await getEmis(db, userId, {
+    const allEmis = await getEmis(db, userId, {
       completed: undefined,
       perPage: 100,
       page: 1,
       accountId: [],
       creditId: [],
     });
+    const chosenYear = (emi: (typeof allEmis)[number]) => {
+      const { budgetYearId } = emi.additionalAttributes;
+      return budgetYearId !== undefined && yearIds.has(budgetYearId) ? budgetYearId : null;
+    };
+    const emis = allEmis.filter((emi) => [null, yearId].includes(chosenYear(emi)));
+    const ended = window.end <= now;
 
     const ownerByEmi = resolveLoanOwners(
       lines.map((line) => ({
@@ -379,10 +424,23 @@ export const getScheduledTotals = instrumentedFunction(
     for (const line of lines) {
       const payments = emis
         .filter((emi) => ownerByEmi.get(emi.id) === line.id)
-        .flatMap((emi) => getEmiPaymentsInRange(emi, emi.creditCardName, from, to, now));
+        .flatMap((emi) => {
+          const isChosen = chosenYear(emi) === yearId;
+          return getEmiPaymentsInRange(
+            emi,
+            emi.creditCardName,
+            isChosen ? new Date(0) : window.start,
+            isChosen ? LAST_DATE : window.end,
+            now,
+          ).map((payment) => ({ ...payment, isOwed: isChosen || !ended }));
+        });
+      const owed = payments.filter((payment) => payment.isOwed);
+      const { remaining, overdue } = scheduleTotalsFrom(owed);
       totals.set(line.id, {
         ...scheduleTotalsFrom(payments),
-        pendingPayments: payments.filter(
+        remaining,
+        overdue,
+        pendingPayments: owed.filter(
           (payment) => payment.status !== 'paid' && payment.myShare !== 0,
         ),
       });

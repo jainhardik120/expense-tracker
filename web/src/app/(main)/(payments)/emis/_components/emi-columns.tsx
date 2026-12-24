@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { Info, SquarePen, SquareSlash, Trash } from 'lucide-react';
+import { CalendarRange, Info, SquarePen, SquareSlash, Trash } from 'lucide-react';
 
+import { AssignedBudgetYear, BudgetYearDialog } from '@/components/budget-year-dialog';
 import { RowActions, RowActionTrigger } from '@/components/data-table/row-actions';
 import DeleteConfirmationDialog from '@/components/delete-confirmation-dialog';
 import Modal from '@/components/modal';
@@ -44,6 +45,14 @@ export const createEmiColumns = (
   {
     accessorKey: 'name',
     header: 'Name',
+    cell: ({ row }) => (
+      <div>
+        {row.original.name}
+        {row.original.additionalAttributes.budgetYearId === undefined ? null : (
+          <AssignedBudgetYear budgetYearId={row.original.additionalAttributes.budgetYearId} />
+        )}
+      </div>
+    ),
   },
   {
     accessorKey: 'creditCardName',
@@ -141,6 +150,14 @@ export const createEmiColumns = (
             emiData={row.original}
             emiId={row.original.id}
             trigger={<RowActionTrigger icon={SquareSlash} label="Splits" />}
+          />
+          <BudgetYearDialog
+            budgetYearId={row.original.additionalAttributes.budgetYearId ?? null}
+            id={row.original.id}
+            kind="emi"
+            name={row.original.name}
+            trigger={<RowActionTrigger icon={CalendarRange} label="Budget year" />}
+            onSaved={refresh}
           />
           <DeleteConfirmationDialog
             mutation={deleteMutation}

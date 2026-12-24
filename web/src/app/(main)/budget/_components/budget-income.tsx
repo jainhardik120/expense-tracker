@@ -349,9 +349,9 @@ const incomeColumns = ({
           <RowActions>
             {row.original.source === 'statements' ? (
               <ViewStatementsAction
-                end={detail.window.end}
+                end={detail.statementRange.end}
                 lineId={row.original.id}
-                start={detail.window.start}
+                start={detail.statementRange.start}
               />
             ) : null}
             <EditIncome budgetYearId={year.id} line={row.original} lineOptions={lineOptions} />

@@ -21,7 +21,7 @@ export const LeftBreakdown = ({ detail }: { detail: YearDetail }) => {
   const [open, setOpen] = useState(false);
   const {
     projection,
-    balanceToday,
+    balance,
     balanceParts,
     pendingSpend,
     pendingCount,
@@ -31,7 +31,7 @@ export const LeftBreakdown = ({ detail }: { detail: YearDetail }) => {
   } = detail;
   const { commitmentsRemaining, discretionaryRemaining, lines, spendMonths } = projection;
 
-  const totalAvailable = balanceToday - pendingSpend + pendingCounted - keptOutside;
+  const totalAvailable = balance - pendingSpend + pendingCounted - keptOutside;
   const keptOut = pendingIncome.salary + pendingIncome.bonus - pendingCounted;
   const left = totalAvailable - commitmentsRemaining;
 
@@ -45,7 +45,7 @@ export const LeftBreakdown = ({ detail }: { detail: YearDetail }) => {
     .sort((a, b) => b.forecastRemaining - a.forecastRemaining);
 
   const summary: CalcRow[] = [
-    { label: 'Balance today', value: balanceToday },
+    { label: 'Balance today', value: balance },
     ...(pendingCount === 0
       ? []
       : [
@@ -93,7 +93,7 @@ export const LeftBreakdown = ({ detail }: { detail: YearDetail }) => {
 
         <Step title="Balance today">
           <HelpCalc
-            result={{ label: 'Balance today', value: balanceToday }}
+            result={{ label: 'Balance today', value: balance }}
             rows={[
               { label: 'Sitting in your accounts', value: balanceParts.inAccounts },
               balanceParts.owedToFriends > 0

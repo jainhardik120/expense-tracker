@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  clampCycle,
   cycleKeyFor,
   scheduleTotalsFrom,
   spentOnDiscretionary,
@@ -21,6 +22,13 @@ describe('cycleKeyFor', () => {
 
   it('carries back over a year boundary', () => {
     expect(cycleKeyFor(new Date('2026-01-03T00:00:00Z'), 24, 'UTC')).toBe('2025-12');
+  });
+});
+
+describe('clampCycle', () => {
+  it('folds the days left over after the last whole month into the last cycle', () => {
+    expect(clampCycle('2026-12', '2026-11')).toBe('2026-11');
+    expect(clampCycle('2026-10', '2026-11')).toBe('2026-10');
   });
 });
 

@@ -16,7 +16,7 @@ type ValueRow = Pick<
   projected: ProjectedLine | undefined;
 };
 
-const residualNote = (row: ValueRow, field: 'committed' | 'remaining'): string => {
+const residualNote = (row: ValueRow, field: 'committed' | 'remaining', ended: boolean): string => {
   if (field === 'committed') {
     if (row.committed > 0) {
       return 'This is the amount we are already short by after reducing the investment goal to cover overspending elsewhere.';
@@ -24,6 +24,9 @@ const residualNote = (row: ValueRow, field: 'committed' | 'remaining'): string =
     return row.committed === 0
       ? 'The investment goal matches the year budget, so there is no shortfall yet.'
       : 'The investment goal is above the year budget; the negative difference is an additional investment target.';
+  }
+  if (row.remaining > 0 && ended) {
+    return 'The year closed this far below the investment goal.';
   }
   if (row.remaining > 0) {
     return 'This is how much more we need to invest to reach the reduced investment goal.';
@@ -36,9 +39,11 @@ const residualNote = (row: ValueRow, field: 'committed' | 'remaining'): string =
 export const WaterfallValue = ({
   row,
   field,
+  ended = false,
 }: {
   row: ValueRow;
   field: 'committed' | 'remaining';
+  ended?: boolean;
 }) => {
   const isCommitted = field === 'committed';
   const value = isCommitted && row.committed === 0 ? '--' : formatCurrency(row[field]);
@@ -57,7 +62,7 @@ export const WaterfallValue = ({
 
   return (
     <CalculationDetails
-      note={residualNote(row, field)}
+      note={residualNote(row, field, ended)}
       result={{ label: isCommitted ? 'Difference' : 'Remaining to invest', value: row[field] }}
       rows={[
         {

@@ -23,7 +23,12 @@ const Step = ({ title, children }: { title: string; children: React.ReactNode })
 
 const YEAR_BUDGET = 'Year budget';
 
-const remainingNote = (line: ProjectedLine): string => {
+const remainingNote = (line: ProjectedLine, ended: boolean): string => {
+  if (ended) {
+    return line.overspent
+      ? 'The line spent past its budget for the year.'
+      : 'What the line had not used when the year closed.';
+  }
   if (line.allocationKind === 'residual') {
     return 'For the residual this is what is still to be invested if every other line keeps to its budget.';
   }
@@ -201,11 +206,13 @@ export const LineBreakdown = ({
   projection,
   matchedCount,
   claims,
+  ended,
 }: {
   line: ProjectedLine;
   projection: Projection;
   matchedCount: number;
   claims: string;
+  ended: boolean;
 }) => {
   const [open, setOpen] = useState(false);
   const isResidual = line.allocationKind === 'residual';
@@ -238,27 +245,29 @@ export const LineBreakdown = ({
           <YearBudgetBreakdown line={line} projection={projection} />
         </Step>
 
-        <Step title="Committed">
-          <HelpCalc
-            result={{ label: 'Committed', value: line.committed }}
-            rows={
-              line.scheduled.year === 0
-                ? []
-                : [
-                    { label: 'On the schedule for the whole year', value: line.scheduled.year },
-                    { label: 'Already paid', value: -line.scheduled.toDate },
-                  ]
-            }
-          />
-          <HelpNote>
-            Loan instalments and recurring payments behind this line that fall due before the year
-            ends but have not been paid yet, including any whose due date has passed. Spoken for, so
-            they come off what is left.
-            {line.scheduled.overdue > 0
-              ? ` ${formatCurrency(line.scheduled.overdue)} of it is overdue: due already, with no payment linked to the loan.`
-              : ''}
-          </HelpNote>
-        </Step>
+        {ended ? null : (
+          <Step title="Committed">
+            <HelpCalc
+              result={{ label: 'Committed', value: line.committed }}
+              rows={
+                line.scheduled.year === 0
+                  ? []
+                  : [
+                      { label: 'On the schedule for the whole year', value: line.scheduled.year },
+                      { label: 'Already paid', value: -line.scheduled.toDate },
+                    ]
+              }
+            />
+            <HelpNote>
+              Loan instalments and recurring payments behind this line that fall due before the year
+              ends but have not been paid yet, including any whose due date has passed. Spoken for,
+              so they come off what is left.
+              {line.scheduled.overdue > 0
+                ? ` ${formatCurrency(line.scheduled.overdue)} of it is overdue: due already, with no payment linked to the loan.`
+                : ''}
+            </HelpNote>
+          </Step>
+        )}
 
         <Step title="Remaining">
           <HelpCalc
@@ -266,7 +275,7 @@ export const LineBreakdown = ({
             rows={[
               { label: YEAR_BUDGET, value: line.yearBudget },
               { label: 'Actual', value: -line.actual },
-              { label: 'Committed', value: -line.committed },
+              ...(ended ? [] : [{ label: 'Committed', value: -line.committed }]),
             ]}
             tone={line.overspent ? 'bad' : 'neutral'}
           />
@@ -274,11 +283,11 @@ export const LineBreakdown = ({
             {projection.remainingMonths > 0 && line.remaining > 0
               ? `${formatCurrency(line.perMonthRemaining)} a month over the ${months(projection.remainingMonths)} left. `
               : ''}
-            {remainingNote(line)}
+            {remainingNote(line, ended)}
           </HelpNote>
         </Step>
 
-        {isResidual ? null : (
+        {isResidual || ended ? null : (
           <Step title="Where it ends the year">
             <HelpCalc
               result={{ label: 'Still to come', value: line.forecastRemaining }}

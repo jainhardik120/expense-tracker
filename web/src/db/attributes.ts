@@ -5,11 +5,12 @@ export type StatementAttributes = {
   salaryPaymentId?: string;
   interestPeriodStart?: string;
   interestPeriodEnd?: string;
+  budgetYearId?: string;
 };
 
 export type EmiSplit = { friendId: string; percentage: string };
 
-export type EmiAttributes = { splits?: EmiSplit[] };
+export type EmiAttributes = { splits?: EmiSplit[]; budgetYearId?: string };
 
 export type SmsAttributes = { statementId?: string };
 

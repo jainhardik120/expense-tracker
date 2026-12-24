@@ -33,7 +33,7 @@ export type OwnableStatement = MatchableStatement & { accountId: string | null }
 const isFriendAdjustment = (statement: OwnableStatement): boolean =>
   statement.statementKind === 'friend_transaction' && statement.accountId === null;
 
-const movesNetBalance = (statement: OwnableStatement): boolean =>
+export const movesNetBalance = (statement: OwnableStatement): boolean =>
   statement.statementKind === 'expense' ||
   statement.statementKind === 'outside_transaction' ||
   isFriendAdjustment(statement);
