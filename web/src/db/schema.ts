@@ -31,7 +31,12 @@ import {
   statementKinds,
 } from './enums';
 
-import type { EmiAttributes, SmsAttributes, StatementAttributes } from './attributes';
+import type {
+  AttachmentReading,
+  EmiAttributes,
+  SmsAttributes,
+  StatementAttributes,
+} from './attributes';
 
 const DEFAULT_PAY_DAY = 25;
 
@@ -227,8 +232,14 @@ export const investments = pgTable(
     salaryPaymentId: uuid('salary_payment_id')
       .unique()
       .references((): AnyPgColumn => salaryPayments.id, { onDelete: 'set null' }),
+    soldFromId: uuid('sold_from_id').references((): AnyPgColumn => investments.id, {
+      onDelete: 'set null',
+    }),
   },
-  (table) => [index('investments_user_idx').on(table.userId)],
+  (table) => [
+    index('investments_user_idx').on(table.userId),
+    index('investments_sold_from_idx').on(table.soldFromId),
+  ],
 );
 
 export const rsuVests = pgTable(
@@ -1016,4 +1027,37 @@ export const dataImports = pgTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [uniqueIndex('data_imports_user_export_idx').on(table.userId, table.exportId)],
+);
+
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    statementId: uuid('statement_id').references(() => statements.id, { onDelete: 'cascade' }),
+    smsNotificationId: uuid('sms_notification_id').references(() => smsNotifications.id, {
+      onDelete: 'cascade',
+    }),
+    objectKey: text('object_key').notNull(),
+    fileName: text('file_name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    size: integer('size').notNull(),
+    sha256: text('sha256').notNull(),
+    reading: jsonb('reading').$type<AttachmentReading>(),
+    text: text('text'),
+    createdAt: timestamp('created_at')
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    index('attachments_statement_idx').on(table.statementId),
+    index('attachments_sms_idx').on(table.smsNotificationId),
+    uniqueIndex('attachments_user_sha_idx').on(table.userId, table.sha256),
+    check(
+      'attachments_target_check',
+      sql`num_nonnulls(${table.statementId}, ${table.smsNotificationId}) >= 1`,
+    ),
+  ],
 );

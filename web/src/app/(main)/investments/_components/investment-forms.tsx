@@ -28,12 +28,13 @@ import {
   stockMarketValues,
 } from '@/lib/investments';
 import { api } from '@/server/react';
-import { amount, createInvestmentSchema, type Investment } from '@/types';
+import { amount, createInvestmentSchema, type Investment, sellUnitsSchema } from '@/types';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const NOON_HOUR = 12;
 const MAX_UNITS = 9999999999;
 const UNIT_STEP = 0.00000001;
+const PAISE_STEP = 0.01;
 
 const todayAtNoon = () => {
   const today = new Date();
@@ -396,6 +397,55 @@ export const CloseInvestmentForm = ({
       schema={closeInvestmentSchema}
       successToast={() => 'Investment closed'}
       titleText="Close Investment"
+    />
+  );
+};
+
+const sellUnitsFields = (unitsHeld: number): FormField<z.input<typeof sellUnitsSchema>>[] => [
+  {
+    name: 'units',
+    label: `Units sold (of ${unitsHeld})`,
+    type: 'number',
+    min: 0,
+    max: unitsHeld,
+    step: UNIT_STEP,
+  },
+  { name: 'soldAt', label: 'Sold on', type: 'datetime' },
+  {
+    name: 'amount',
+    label: 'Sale value (INR)',
+    type: 'number',
+    min: 0,
+    max: MAX_UNITS,
+    step: PAISE_STEP,
+  },
+];
+
+export const SellUnitsForm = ({
+  investmentId,
+  unitsHeld,
+  refresh,
+  dialog,
+}: {
+  investmentId: string;
+  unitsHeld: number;
+  refresh?: () => void;
+  dialog: DialogControl;
+}) => {
+  const sellMutation = api.investments.sellUnits.useMutation();
+
+  return (
+    <MutationModal
+      defaultValues={{ units: '', soldAt: new Date(), amount: '' }}
+      dialog={dialog}
+      fields={sellUnitsFields(unitsHeld)}
+      mapInput={(values) => ({ id: investmentId, ...values })}
+      modalDescription="Enter the full value before bank charges. Link the bank credit from Payments on the sold row."
+      mutation={sellMutation}
+      refresh={refresh}
+      schema={sellUnitsSchema}
+      successToast={({ unitsSold, unitsLeft }) => `Sold ${unitsSold} units, ${unitsLeft} left`}
+      titleText="Sell units"
     />
   );
 };

@@ -1,12 +1,13 @@
 import { TRPCError } from '@trpc/server';
 import { subDays } from 'date-fns';
-import { and, asc, eq, inArray, max, sum } from 'drizzle-orm';
+import { and, asc, eq, inArray, max, sql, sum } from 'drizzle-orm';
 
 import { investments, rsuVests } from '@/db/schema';
 import type { Database } from '@/lib/db';
 import { normalizeStockMarket } from '@/lib/investments';
 
 import { loadInstrumentRows, readStoredPrices, storedQuote } from './market-cache';
+import { loadSoldUnits } from './sell';
 import { createInstrumentKey, startOfDay } from './shared';
 import { isRsuInvestment, parseOptionalNumber } from './utils';
 
@@ -264,10 +265,19 @@ const syncReleasedLot = async (
   unitsReleased: number,
   unitPrice: number,
 ) => {
+  const unitsSold =
+    vest.releasedInvestmentId === null ? 0 : await loadSoldUnits(tx, vest.releasedInvestmentId);
+  const unitsLeft = round(unitsReleased - unitsSold, PRICE_DECIMALS);
+  if (unitsSold > 0 && unitsLeft <= 0) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: `${unitsSold} units of this release are already sold`,
+    });
+  }
   const values = {
     investmentDate: vest.vestDate,
-    investmentAmount: round(unitsReleased * unitPrice, AMOUNT_DECIMALS).toString(),
-    units: unitsReleased.toString(),
+    investmentAmount: round(unitsLeft * unitPrice, AMOUNT_DECIMALS).toString(),
+    units: unitsLeft.toString(),
   };
   if (vest.releasedInvestmentId === null) {
     if (unitsReleased <= 0) {
@@ -296,6 +306,14 @@ const syncReleasedLot = async (
     .update(investments)
     .set(values)
     .where(and(eq(investments.id, vest.releasedInvestmentId), eq(investments.userId, userId)));
+  if (unitsSold > 0) {
+    await tx
+      .update(investments)
+      .set({
+        investmentAmount: sql`round(${investments.units} * ${unitPrice}::numeric, ${sql.raw(String(AMOUNT_DECIMALS))})`,
+      })
+      .where(eq(investments.soldFromId, vest.releasedInvestmentId));
+  }
   return vest.releasedInvestmentId;
 };
 
@@ -426,6 +444,15 @@ export const undoRsuRelease = (db: Database, userId: string, vestId: string) =>
     const vest = await loadOwnedVest(tx, userId, vestId);
     if (!vest.isReleased) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'This vest is not released' });
+    }
+    if (
+      vest.releasedInvestmentId !== null &&
+      (await loadSoldUnits(tx, vest.releasedInvestmentId)) > 0
+    ) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'Shares from this release are sold. Delete the sale first',
+      });
     }
     await tx
       .update(rsuVests)

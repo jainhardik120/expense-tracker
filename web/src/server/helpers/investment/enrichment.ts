@@ -8,7 +8,14 @@ import {
   buildInvestmentMarketDataContext,
   getUnitInstrumentOneDayMetricsByKey,
 } from './market-data';
-import { createInstrumentKey, DAY_IN_MS, INR_CURRENCY, startOfDay, USD_CURRENCY } from './shared';
+import {
+  createInstrumentKey,
+  DAY_IN_MS,
+  getFxRateToInrFromHistory,
+  INR_CURRENCY,
+  startOfDay,
+  USD_CURRENCY,
+} from './shared';
 import {
   deriveUnits,
   isExcludedFromPortfolioInvestment,
@@ -151,8 +158,16 @@ export const enrichInvestments = instrumentedFunction(
         }
       }
 
+      const closingFxRateToInr =
+        isUsStock && investment.closedAt !== null
+          ? getFxRateToInrFromHistory(
+              investment.closedAt,
+              context.usdInrHistory,
+              amountInfo.currentFxRateToInr,
+            )
+          : amountInfo.currentFxRateToInr;
       const currentFxRateToInr = investment.isClosed
-        ? amountInfo.currentFxRateToInr
+        ? closingFxRateToInr
         : (quote?.fxRateToInr ?? amountInfo.currentFxRateToInr);
 
       const investedAmountDisplay =

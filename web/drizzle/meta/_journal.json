@@ -526,6 +526,20 @@
       "when": 1794588566732,
       "tag": "0074_salary_fk_no_action",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1794705342003,
+      "tag": "0075_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798084744500,
+      "tag": "0076_investment_sales",
+      "breakpoints": true
     }
   ]
 }

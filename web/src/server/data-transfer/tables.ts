@@ -160,6 +160,7 @@ export const excludedTables: Record<string, string> = {
   inbound_emails: 'raw emails live in S3',
   statement_sources: 'passwords are encrypted with this server secret',
   data_imports: 'import history of this account',
+  attachments: 'files live in S3 and stay out of exports',
   mutual_fund_schemes: MARKET_CACHE,
   mutual_fund_holdings: MARKET_CACHE,
   stock_profiles: MARKET_CACHE,

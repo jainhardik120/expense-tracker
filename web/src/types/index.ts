@@ -148,6 +148,16 @@ export const createInvestmentSchema = z
     }
   });
 
+const positiveAmount = amount.refine((value) => Number(value) > 0, {
+  message: 'Enter a number above 0',
+});
+
+export const sellUnitsSchema = z.object({
+  units: positiveAmount,
+  soldAt: z.date(),
+  amount: positiveAmount,
+});
+
 export const createCreditCardAccountSchema = z.object({
   accountId: z.string(),
   cardLimit: amount,

@@ -28,13 +28,16 @@ import {
 } from '@/lib/investments';
 import {
   assertNotRsuRelease,
+  assertNotSoldLot,
   attachPaymentTotals,
   buildInstrumentChart,
   buildLivePortfolio,
   buildSavedPortfolio,
+  deleteInvestmentLot,
   getEpfoAccountLabel,
   getEpfoSummary,
   searchInvestmentInstruments,
+  sellInvestmentUnits,
   withEpfoSchedules,
   withRsuVesting,
 } from '@/server/helpers/investment';
@@ -62,7 +65,7 @@ import {
   indexKeys,
 } from '@/server/helpers/mutual-fund-analysis/market-split-loader';
 import { createTRPCRouter, protectedProcedure } from '@/server/trpc';
-import { amount, createInvestmentSchema } from '@/types';
+import { amount, createInvestmentSchema, sellUnitsSchema } from '@/types';
 
 import { investmentPaymentsRouter } from './investment-payments';
 import { rsuRouter } from './rsu';
@@ -825,6 +828,7 @@ export const investmentsRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       await assertNotRsuRelease(ctx.db, ctx.user.id, input.id);
+      await assertNotSoldLot(ctx.db, ctx.user.id, input.id);
       return ctx.db
         .update(investments)
         .set({
@@ -854,13 +858,14 @@ export const investmentsRouter = createTRPCRouter({
         .returning({ id: investments.id });
     }),
 
+  sellUnits: protectedProcedure
+    .input(z.object({ id: z.string(), ...sellUnitsSchema.shape }))
+    .mutation(({ ctx, input }) => sellInvestmentUnits(ctx.db, ctx.user.id, input)),
+
   deleteInvestment: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       await assertNotRsuRelease(ctx.db, ctx.user.id, input.id);
-      return ctx.db
-        .delete(investments)
-        .where(and(eq(investments.id, input.id), eq(investments.userId, ctx.user.id)))
-        .returning({ id: investments.id });
+      return deleteInvestmentLot(ctx.db, ctx.user.id, input.id);
     }),
 });

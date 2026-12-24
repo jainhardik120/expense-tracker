@@ -1,7 +1,15 @@
 'use client';
 
 import { formatInTimeZone } from 'date-fns-tz';
-import { CircleOff, Info, Plus, ReceiptIndianRupee, SquarePen, Trash } from 'lucide-react';
+import {
+  CircleOff,
+  HandCoins,
+  Info,
+  Plus,
+  ReceiptIndianRupee,
+  SquarePen,
+  Trash,
+} from 'lucide-react';
 
 import { type RowMenuAction } from '@/components/data-table/row-context-menu';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +28,7 @@ import {
   FX_RATE_DECIMALS,
   getInvestmentCategory,
   investmentKindLabels,
+  isUnitBasedInvestment,
   normalizeStockMarket,
 } from '@/lib/investments';
 import type { ColumnDef } from '@/lib/table';
@@ -30,6 +39,7 @@ import {
   CloseInvestmentForm,
   CreateInvestmentForm,
   DeleteInvestmentDialog,
+  SellUnitsForm,
   UpdateInvestmentForm,
 } from './investment-forms';
 import { InvestmentPaymentsDialog } from './investment-payments-dialog';
@@ -159,6 +169,9 @@ export const createInvestmentColumns = (
           {isRsuRelease ? (
             <p className="text-muted-foreground text-xs">RSU release, edit from RSU vesting</p>
           ) : null}
+          {row.original.soldFromId === null ? null : (
+            <p className="text-muted-foreground text-xs">Part sale</p>
+          )}
         </div>
       );
     },
@@ -330,6 +343,25 @@ export const investmentRowActions = (row: InvestmentRow, refresh: () => void): R
       <CloseInvestmentForm dialog={dialog} investmentId={row.id} refresh={refresh} />
     ),
   };
+  const isSoldLot = row.soldFromId !== null;
+  const canSellUnits =
+    !row.isClosedPosition &&
+    !row.isRsuPosition &&
+    isUnitBasedInvestment(row.normalizedKind) &&
+    Number(row.units) > 0;
+  const sell: RowMenuAction = {
+    key: 'sell',
+    label: 'Sell units',
+    icon: HandCoins,
+    dialog: (dialog) => (
+      <SellUnitsForm
+        dialog={dialog}
+        investmentId={row.id}
+        refresh={refresh}
+        unitsHeld={Number(row.units)}
+      />
+    ),
+  };
   const remove: RowMenuAction = {
     key: 'delete',
     label: 'Delete',
@@ -370,7 +402,8 @@ export const investmentRowActions = (row: InvestmentRow, refresh: () => void): R
         />
       ),
     },
-    ...(isRsuRelease ? [] : [edit]),
+    ...(isRsuRelease || isSoldLot ? [] : [edit]),
+    ...(canSellUnits ? [sell] : []),
     ...(row.isClosedPosition ? [] : [close]),
     ...(isRsuRelease ? [] : [remove]),
   ];
