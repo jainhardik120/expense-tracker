@@ -176,6 +176,7 @@ export const createInvestmentSchema = z
     maturityDate: z.date().nullish(),
     maturityAmount: optionalAmount.optional(),
     units: optionalAmount.optional(),
+    purchaseFxRate: optionalAmount.optional(),
     annualRate: optionalAmount.optional(),
   })
   .superRefine((value, ctx) => {
@@ -191,6 +192,11 @@ export const createInvestmentSchema = z
       if (Number.isNaN(units) || units <= 0) {
         ctx.addIssue({ code: 'custom', path: ['units'], message: ABOVE_ZERO_MESSAGE });
       }
+    }
+    const purchaseFxRate = value.purchaseFxRate ?? '';
+    const fxRate = Number(purchaseFxRate);
+    if (purchaseFxRate !== '' && (Number.isNaN(fxRate) || fxRate <= 0)) {
+      ctx.addIssue({ code: 'custom', path: ['purchaseFxRate'], message: ABOVE_ZERO_MESSAGE });
     }
     if (value.investmentDate.getTime() > Date.now() + MS_PER_DAY) {
       ctx.addIssue({ code: 'custom', path: ['investmentDate'], message: FUTURE_DATE_MESSAGE });

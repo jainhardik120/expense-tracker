@@ -84,6 +84,7 @@ const investmentWithName = (db: Database) =>
       investmentDate: investments.investmentDate,
       investmentAmount: investments.investmentAmount,
       units: investments.units,
+      purchaseFxRate: investments.purchaseFxRate,
       isClosed: investments.isClosed,
       closedAt: investments.closedAt,
       closedAmount: investments.amount,

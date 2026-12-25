@@ -18,6 +18,7 @@ import { parseOptionalNumber } from './utils';
 
 export const getInvestmentAmountInInr = ({
   investmentAmountRaw,
+  recordedFxRateRaw,
   investmentDate,
   normalizedKind,
   normalizedStockMarket,
@@ -25,6 +26,7 @@ export const getInvestmentAmountInInr = ({
   usdInrHistory,
 }: {
   investmentAmountRaw: string | null | undefined;
+  recordedFxRateRaw: string | null;
   investmentDate: Date;
   normalizedKind: InvestmentKindValue;
   normalizedStockMarket: StockMarketValue | null;
@@ -40,11 +42,9 @@ export const getInvestmentAmountInInr = ({
 } => {
   const parsedAmount = parseOptionalNumber(investmentAmountRaw) ?? 0;
   if (normalizedKind === 'stocks' && normalizedStockMarket === 'US') {
-    const purchaseFxRateToInr = getFxRateToInrFromHistory(
-      investmentDate,
-      usdInrHistory,
-      usdInrRate,
-    );
+    const purchaseFxRateToInr =
+      parseOptionalNumber(recordedFxRateRaw) ??
+      getFxRateToInrFromHistory(investmentDate, usdInrHistory, usdInrRate);
     const currentFxRateToInr =
       usdInrRate !== null && Number.isFinite(usdInrRate) && usdInrRate > 0 ? usdInrRate : null;
     const effectivePurchaseFx = purchaseFxRateToInr ?? currentFxRateToInr;

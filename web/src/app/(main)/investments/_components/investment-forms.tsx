@@ -311,6 +311,15 @@ const investmentFormFields: FormField<InvestmentFormInput>[] = [
     step: 0.01,
   },
   {
+    name: 'purchaseFxRate',
+    label: 'Purchase FX rate (₹ per $)',
+    type: 'number',
+    placeholder: "Bank's rate before GST, or blank for market rate",
+    min: 0,
+    step: 0.0001,
+    displayCondition: (values) => isUsStock(values) && values.isRsu !== true,
+  },
+  {
     name: 'maturityDate',
     label: 'Maturity Date',
     type: 'date',
@@ -387,6 +396,7 @@ export const CreateInvestmentForm = ({
         maturityDate: null,
         maturityAmount: '',
         units: '',
+        purchaseFxRate: '',
         annualRate: '',
         ...prefill,
       }}
@@ -432,6 +442,7 @@ export const UpdateInvestmentForm = ({
         maturityDate: initialData.maturityDate,
         maturityAmount: initialData.maturityAmount ?? '',
         units: initialData.rsuGrant?.units ?? initialData.units ?? '',
+        purchaseFxRate: initialData.purchaseFxRate ?? '',
         annualRate: initialData.annualRate ?? '',
       }}
       dialog={dialog}

@@ -95,16 +95,19 @@ const optionalDateToNull = (value: Date | null | undefined): Date | null => {
 
 const normalizeInvestmentInput = (input: z.infer<typeof createInvestmentSchema>) => {
   const normalizedKind = normalizeInvestmentKind(input.investmentKind);
+  const stockMarket = normalizedKind === 'stocks' ? normalizeStockMarket(input.stockMarket) : null;
   return {
     investmentKind: normalizedKind,
     instrumentCode: optionalToNull(input.instrumentCode),
-    stockMarket: normalizedKind === 'stocks' ? normalizeStockMarket(input.stockMarket) : null,
+    stockMarket,
     isRsu: normalizedKind === 'stocks' ? input.isRsu : false,
     investmentDate: input.investmentDate,
     investmentAmount: input.investmentAmount,
     maturityDate: normalizedKind === 'fd' ? optionalDateToNull(input.maturityDate) : null,
     maturityAmount: optionalToNull(input.maturityAmount),
     units: optionalToNull(input.units),
+    purchaseFxRate:
+      stockMarket === 'US' && !input.isRsu ? optionalToNull(input.purchaseFxRate) : null,
     annualRate: optionalToNull(input.annualRate),
   };
 };

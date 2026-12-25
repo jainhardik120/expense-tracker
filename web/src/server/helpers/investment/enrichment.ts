@@ -69,6 +69,7 @@ export const enrichInvestments = instrumentedFunction(
           : (context.nameByInstrumentKey.get(instrumentKey) ?? instrumentCode);
       const amountInfo = getInvestmentAmountInInr({
         investmentAmountRaw: investment.investmentAmount,
+        recordedFxRateRaw: investment.purchaseFxRate,
         investmentDate: investment.investmentDate,
         normalizedKind,
         normalizedStockMarket,

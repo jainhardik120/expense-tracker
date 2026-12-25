@@ -1,0 +1,1 @@
+ALTER TABLE `investments` ADD `purchase_fx_rate` numeric;

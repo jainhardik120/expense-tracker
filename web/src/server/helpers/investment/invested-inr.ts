@@ -7,6 +7,7 @@ import { getUsdInrRate } from './fx';
 import { readStoredPrices } from './market-cache';
 import { roundCurrency } from './payments';
 import { getFxRateToInrFromHistory } from './shared';
+import { parseOptionalNumber } from './utils';
 
 const FX_KEY = 'fx:USDINR';
 const FX_LOOKBACK_DAYS = 7;
@@ -16,6 +17,7 @@ type Lot = {
   stockMarket: string | null;
   investmentDate: Date;
   investmentAmount: string;
+  purchaseFxRate: string | null;
 };
 
 const isUsLot = (lot: Lot) =>
@@ -30,7 +32,9 @@ export const withInvestedInr = async <Row extends Lot>(rows: Row[]) => {
   const stored = await readStoredPrices([FX_KEY], subDays(new Date(earliest), FX_LOOKBACK_DAYS));
   const history = stored.get(FX_KEY) ?? [];
   const missing = usLots.some(
-    (lot) => getFxRateToInrFromHistory(lot.investmentDate, history, null) === null,
+    (lot) =>
+      parseOptionalNumber(lot.purchaseFxRate) === null &&
+      getFxRateToInrFromHistory(lot.investmentDate, history, null) === null,
   );
   const fallback = missing ? await getUsdInrRate() : null;
   return rows.map((row) => {
@@ -38,7 +42,9 @@ export const withInvestedInr = async <Row extends Lot>(rows: Row[]) => {
     if (!isUsLot(row)) {
       return { ...row, investedInr: amount };
     }
-    const rate = getFxRateToInrFromHistory(row.investmentDate, history, fallback);
+    const rate =
+      parseOptionalNumber(row.purchaseFxRate) ??
+      getFxRateToInrFromHistory(row.investmentDate, history, fallback);
     if (rate === null) {
       throw new TRPCError({
         code: 'SERVICE_UNAVAILABLE',

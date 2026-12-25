@@ -225,6 +225,7 @@ export const investments = createTable(
     maturityAmount: numeric('maturity_amount'),
     amount: numeric('amount'),
     units: numeric('units'),
+    purchaseFxRate: numeric('purchase_fx_rate'),
     annualRate: numeric('annual_rate'),
     isClosed: boolean('is_closed').notNull().default(false),
     closedAt: timestamp('closed_at'),

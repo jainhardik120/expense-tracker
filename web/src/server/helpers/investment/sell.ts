@@ -162,6 +162,7 @@ export const sellInvestmentUnits = (
         investmentDate: lot.investmentDate,
         investmentAmount: sold.cost.toString(),
         units: sold.units.toString(),
+        purchaseFxRate: lot.purchaseFxRate,
         soldFromId: lot.id,
         ...closing,
       }),
